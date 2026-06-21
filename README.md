@@ -765,7 +765,7 @@ User=garden              # runs as unprivileged garden service account
 
 ### Dependency vulnerability posture
 
-All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17). The recommended update process is one package at a time with test suite validation before merging. No automated vulnerability scanning (e.g. Dependabot) is currently configured.
+All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. No automated CI-based scanning (e.g. Dependabot) is configured yet.
 
 ### Known non-hardened areas
 
@@ -863,6 +863,8 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 The lifespan creates all DB tables and seeds the plant catalog on first start. The SQLite file is `backend/garden.db`.
+
+`requirements-dev.txt` adds pip-audit on top of `requirements.txt` for local vulnerability scanning — it is not installed on the Pi (Section 12 installs only from `requirements.txt`).
 
 ### 3 — Frontend
 
@@ -1089,6 +1091,25 @@ pip install --upgrade <package>
 pip freeze > requirements.txt  # update the pinned version
 pytest                          # verify nothing broke
 ```
+
+### Vulnerability scanning (pip-audit)
+
+One-time setup on your dev machine (not needed on the Pi):
+```bash
+cd backend
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+```
+
+Run periodically and always before deploying:
+```bash
+pip-audit
+```
+
+This audits whatever is installed in your active venv against known CVEs (PyPI Advisory DB + OSV). If something comes back:
+
+- **A fix exists** — follow the one-package-at-a-time upgrade process above, then re-run `pip-audit` to confirm it is clear.
+- **No fix exists yet** — suppress the specific finding with `pip-audit --ignore-vuln <VULN-ID>` so it does not keep flagging the same known, unfixable issue. Only do this after confirming there is genuinely no available fix, and note the reason in a comment if the ignore flag ever gets scripted.
 
 ---
 

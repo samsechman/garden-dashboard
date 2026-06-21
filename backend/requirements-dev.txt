@@ -1,0 +1,3 @@
+# Dev-only tools — not installed on the Pi. Pinned 2026-06-20.
+-r requirements.txt
+pip-audit==2.10.1
