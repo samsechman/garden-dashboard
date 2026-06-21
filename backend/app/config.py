@@ -1,0 +1,88 @@
+from typing import List
+
+from cryptography.fernet import Fernet, MultiFernet
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+    )
+
+    # Application
+    ENV: str = "development"
+
+    # Security keys
+    SECRET_KEY: str
+    JWT_SECRET_KEY: str
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRY_MINUTES: int = 60
+
+    # Database
+    DATABASE_URL: str = "sqlite:///./garden.db"
+
+    # Field encryption — comma-separated Fernet keys; first key encrypts new data,
+    # all keys can decrypt (enables zero-downtime rotation in step 15).
+    # Generate a key: python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    FIELD_ENCRYPTION_KEY: str
+
+    # Weather
+    OPENWEATHER_API_KEY: str = ""
+
+    # CORS — stored as a comma-separated string, parsed into a list via property
+    ALLOWED_ORIGINS: str = "http://localhost:5173"
+
+    # HTTPS (production only)
+    SSL_CERTFILE: str = ""
+    SSL_KEYFILE: str = ""
+
+    # Logging
+    LOG_LEVEL: str = "INFO"
+    LOG_FILE: str = "logs/garden.log"
+
+    @field_validator("SECRET_KEY", "JWT_SECRET_KEY")
+    @classmethod
+    def validate_key_length(cls, v: str, info) -> str:
+        if len(v) < 32:
+            raise ValueError(f"{info.field_name} must be at least 32 characters")
+        return v
+
+    @field_validator("FIELD_ENCRYPTION_KEY")
+    @classmethod
+    def validate_fernet_key(cls, v: str) -> str:
+        keys = [k.strip() for k in v.split(",") if k.strip()]
+        if not keys:
+            raise ValueError("FIELD_ENCRYPTION_KEY must contain at least one Fernet key.")
+        for raw in keys:
+            try:
+                Fernet(raw.encode())
+            except Exception:
+                raise ValueError(
+                    f"Invalid Fernet key in FIELD_ENCRYPTION_KEY: {raw[:8]}... "
+                    "Generate one with: python3 -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+                )
+        return v
+
+    @model_validator(mode="after")
+    def validate_production_requirements(self) -> "Settings":
+        if self.ENV == "production" and not (self.SSL_CERTFILE and self.SSL_KEYFILE):
+            raise ValueError(
+                "SSL_CERTFILE and SSL_KEYFILE must be set when ENV=production. "
+                "See README.md for HTTPS setup instructions."
+            )
+        return self
+
+    @property
+    def allowed_origins_list(self) -> List[str]:
+        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def fernet(self) -> MultiFernet:
+        keys = [Fernet(k.strip().encode()) for k in self.FIELD_ENCRYPTION_KEY.split(",") if k.strip()]
+        return MultiFernet(keys)
+
+
+settings = Settings()

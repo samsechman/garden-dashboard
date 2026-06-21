@@ -1,0 +1,1126 @@
+# Garden Dashboard
+
+A self-hosted garden management web app designed to run on a Raspberry Pi. Tracks garden beds, plant placements on a grid, soil moisture readings, fertilizer logs, and provides rule-based care recommendations driven by real weather data. No AI, no cloud sync — all data stays on your local network.
+
+---
+
+## Table of Contents
+
+1. [Overview](#1-overview)
+2. [Architecture](#2-architecture)
+3. [Tech Stack](#3-tech-stack)
+4. [Directory Structure](#4-directory-structure)
+5. [Core Components](#5-core-components)
+6. [Data Model](#6-data-model)
+7. [API Reference](#7-api-reference)
+8. [Authentication & Authorization](#8-authentication--authorization)
+9. [Security Measures](#9-security-measures)
+10. [Testing](#10-testing)
+11. [Local Development Setup](#11-local-development-setup)
+12. [Deployment](#12-deployment)
+13. [Known Limitations & Future Work](#13-known-limitations--future-work)
+
+---
+
+## 1. Overview
+
+Garden Dashboard is a single-family, self-hosted web application. A household can register one or more user accounts. Each user manages their own set of garden beds, each of which is a named space containing plant placements on a row/column grid.
+
+The app answers three questions:
+- **What's in my garden?** — bed layout, plant positions, planted dates
+- **What does my garden need?** — care recommendations (water now, fertilize soon, frost risk, zone mismatch) derived from soil moisture readings, fertilizer history, and OWM weather forecasts
+- **What is the weather doing?** — current conditions and a 7-day forecast from OpenWeatherMap, with zone-adjusted frost alerts
+
+The backend is a FastAPI JSON API; the frontend is a React SPA that talks exclusively to that API. There is no server-side rendering.
+
+---
+
+## 2. Architecture
+
+### Mermaid diagram
+
+```mermaid
+graph TD
+    subgraph Browser
+        FE["React SPA\n(Vite build / index.html)"]
+    end
+
+    subgraph "Raspberry Pi (port 443, TLS)"
+        UV["uvicorn\n(ASGI server)"]
+        MW["SecurityHeadersMiddleware\n(ASGI, wraps everything)"]
+        CORS["CORSMiddleware\n(origin allowlist)"]
+        API["FastAPI app\n(routers, Depends, Pydantic)"]
+        DB["SQLite\n(garden.db)"]
+        CACHE["WeatherCache\n(in-process, 1 h TTL)"]
+    end
+
+    subgraph "External"
+        OWM["OpenWeatherMap\nOne Call 3.0 + Geocoding"]
+    end
+
+    FE -->|"HTTPS /api/*\nBearer token"| UV
+    UV --> MW
+    MW --> CORS
+    CORS --> API
+    API -->|"SQLAlchemy ORM"| DB
+    API -->|"cache miss"| CACHE
+    CACHE -->|"httpx + HMAC headers"| OWM
+    OWM -->|"JSON"| CACHE
+    CACHE -->|"WeatherResponse"| API
+    API -->|"JSON response"| FE
+```
+
+### Request lifecycle
+
+1. The browser sends a request to `https://<pi-ip>/api/<path>` with an `Authorization: Bearer <jwt>` header.
+2. uvicorn hands the ASGI scope to `SecurityHeadersMiddleware`, which intercepts the `http.response.start` message on the way back out to inject security headers on *every* response (including 500s that bypass FastAPI's exception handlers).
+3. `CORSMiddleware` checks the `Origin` header against `settings.allowed_origins_list` and either adds CORS headers or blocks the request.
+4. FastAPI routes the request to the matching router. Almost every route has `Depends(get_current_user)`, which decodes the Bearer JWT, verifies the signature and expiry, and fetches the `User` row from SQLite.
+5. The route handler runs its business logic, calling SQLAlchemy for DB operations and the weather service when needed.
+6. Pydantic serialises the response, and the middleware injects security headers before bytes hit the wire.
+
+### Why this structure
+
+- **Single-process, single-worker** — appropriate for a home Pi serving 1–5 users; no need for a Redis cache, message queue, or load balancer.
+- **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`backend/app/database.py:11`).
+- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) served by the operator's choice of web server or directly from the filesystem. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`frontend/vite.config.ts:9`).
+- **No router library** — the SPA uses plain `useState` in `App.tsx` to switch between views. This keeps the bundle small and avoids URL-routing complexity for a three-page app.
+
+---
+
+## 3. Tech Stack
+
+### Backend
+
+| Package | Version | Role in this project |
+|---------|---------|----------------------|
+| **Python** | 3.14 (venv) | Runtime; 3.11+ required (Raspberry Pi OS Bookworm ships 3.11) |
+| **FastAPI** | 0.137.1 | HTTP routing, dependency injection, OpenAPI schema generation |
+| **uvicorn[standard]** | 0.49.0 | ASGI server; runs with `--ssl-certfile/--ssl-keyfile` in production |
+| **SQLAlchemy** | 2.0.51 | ORM, query builder, connection pooling; used in the new 2.0 `mapped_column` style |
+| **Alembic** | 1.18.4 | Schema migrations; `render_as_batch=True` for SQLite ALTER TABLE compatibility |
+| **Pydantic** | 2.13.4 | Request/response validation and serialisation; v2 `field_validator`/`model_validator` |
+| **pydantic-settings** | 2.14.1 | Loads `.env` into typed `Settings` object with startup validation |
+| **python-dotenv** | 1.2.2 | `.env` parsing for `rotate_keys.py` and migration env |
+| **bcrypt** | 5.0.0 | Password hashing; `gensalt()` generates a fresh salt per hash |
+| **python-jose[cryptography]** | 3.5.0 | JWT encode/decode (HS256); `decode_access_token` raises `JWTError` on expiry |
+| **cryptography** | 49.0.0 | Provides `Fernet` (AES-128-CBC + HMAC-SHA256) for at-rest API key encryption |
+| **httpx** | 0.28.1 | Async HTTP client for OpenWeatherMap calls; also the test client via Starlette |
+| **pytest** | 9.1.0 | Test runner |
+| **pytest-asyncio** | 1.4.0 | `asyncio_mode = auto` — all `async def` tests run under asyncio |
+
+### Frontend
+
+| Package | Version | Role |
+|---------|---------|------|
+| **React** | 19.2.6 | UI; `StrictMode` enabled |
+| **TypeScript** | 6.0.2 | Static typing throughout |
+| **Vite** | 8.0.12 | Dev server with `/api` proxy; production `tsc -b && vite build` |
+| **@vitejs/plugin-react** | 6.0.1 | Babel-based React fast refresh |
+| **eslint** | 10.3.0 | Linting; `react-hooks` and `react-refresh` plugins |
+
+No state management library (Zustand, Redux, etc.) is used. Each page component manages its own state with `useState`/`useEffect`.
+
+---
+
+## 4. Directory Structure
+
+```
+garden-dashboard/
+├── README.md
+├── .gitignore
+│
+├── backend/
+│   ├── app/
+│   │   ├── main.py                  # FastAPI app factory: CORS, middleware, routers, lifespan
+│   │   ├── config.py                # pydantic-settings Settings class; validates keys at import
+│   │   ├── database.py              # SQLAlchemy engine, FK pragma, SessionLocal, get_db()
+│   │   ├── startup.py               # Pre-flight TLS file existence check (production guard)
+│   │   ├── signing.py               # HMAC-SHA256 RequestSigner (sign + verify + nonce store)
+│   │   ├── logging_config.py        # Rotating file + console handlers; _SensitiveDataFilter
+│   │   │
+│   │   ├── auth/
+│   │   │   ├── hashing.py           # bcrypt hash/verify/dummy_verify (timing attack defence)
+│   │   │   └── jwt_utils.py         # create_access_token / decode_access_token (python-jose)
+│   │   │
+│   │   ├── middleware/
+│   │   │   └── security_headers.py  # Pure ASGI middleware; injects headers + catches 500s
+│   │   │
+│   │   ├── dependencies/
+│   │   │   ├── auth.py              # get_current_user (JWT → DB → User)
+│   │   │   ├── bed.py               # get_user_bed (ownership check → 404 if not owner)
+│   │   │   └── signing.py           # require_signed_request(signer) FastAPI dependency factory
+│   │   │
+│   │   ├── models/
+│   │   │   ├── user.py              # User ORM model
+│   │   │   ├── bed.py               # Bed ORM model
+│   │   │   ├── plant.py             # Plant ORM model (seed catalog)
+│   │   │   ├── plant_placement.py   # PlantPlacement ORM model (grid position)
+│   │   │   ├── moisture_reading.py  # MoistureReading ORM model
+│   │   │   └── fertilizer_log.py    # FertilizerLog ORM model
+│   │   │
+│   │   ├── schemas/
+│   │   │   ├── auth.py              # LoginRequest, RegisterRequest, TokenResponse, UserResponse
+│   │   │   ├── garden.py            # BedCreate/Update/Response, PlacementCreate/Update/Response
+│   │   │   ├── plant.py             # PlantResponse
+│   │   │   ├── moisture.py          # MoistureCreate, MoistureResponse
+│   │   │   ├── fertilizer_log.py    # FertilizerLogCreate, FertilizerLogResponse
+│   │   │   ├── settings.py          # SettingsResponse, SettingsPatchRequest, VALID_ZONES
+│   │   │   ├── weather.py           # WeatherResponse, CurrentConditions, ForecastDay
+│   │   │   ├── recommendations.py   # Recommendation, PlacementRecommendations, BedRecommendations
+│   │   │   └── dashboard.py         # DashboardResponse, BedSummary, MoistureSummary
+│   │   │
+│   │   ├── routers/
+│   │   │   ├── auth.py              # POST /auth/register, POST /auth/login, GET /auth/me
+│   │   │   ├── garden.py            # CRUD for /beds and /beds/{id}/placements
+│   │   │   ├── plants.py            # GET /plants, GET /plants/{id}
+│   │   │   ├── moisture.py          # POST/GET /beds/{id}/moisture, GET /beds/{id}/moisture/latest
+│   │   │   ├── fertilizer_log.py    # POST/GET/DELETE /beds/{bed}/placements/{p}/fertilizer-logs
+│   │   │   ├── weather.py           # GET /weather
+│   │   │   ├── recommendations.py   # GET /recommendations
+│   │   │   ├── settings.py          # GET/PATCH /settings
+│   │   │   └── dashboard.py         # GET /dashboard (single aggregated response)
+│   │   │
+│   │   ├── recommendations/
+│   │   │   ├── engine.py            # Pure rule functions (no I/O): watering, frost, fertilizer, zone
+│   │   │   └── service.py           # DB queries + weather fetch + engine; compute_recommendations()
+│   │   │
+│   │   ├── weather/
+│   │   │   ├── service.py           # Key resolution, cache lookup, OWM dispatch
+│   │   │   ├── owm.py               # httpx client: geocoding → One Call 3.0 → WeatherResponse
+│   │   │   ├── cache.py             # Thread-safe WeatherCache (dict, 1 h TTL)
+│   │   │   └── frost.py             # Zone-number → frost alert threshold °F lookup table
+│   │   │
+│   │   ├── sensors/
+│   │   │   ├── base.py              # MoistureSensor ABC (read() + source_name)
+│   │   │   └── manual.py            # ManualSensor stub (read() returns None; source="manual")
+│   │   │
+│   │   └── seed/
+│   │       └── plants.py            # 30-plant catalog; idempotent seed_plants(db) called at startup
+│   │
+│   ├── migrations/
+│   │   ├── env.py                   # Alembic env; loads DATABASE_URL from Settings
+│   │   ├── script.py.mako           # Migration template
+│   │   └── versions/
+│   │       ├── 19aacb750444_initial_schema.py       # Adds moisture_readings.source column
+│   │       ├── a1e374062d82_add_user_location.py    # Adds users.location column
+│   │       └── 694107b5b327_add_plant_frost_sensitive.py  # Adds plants.frost_sensitive column
+│   │
+│   ├── tests/
+│   │   ├── conftest.py              # Sets ENV/SECRET_KEY/JWT_SECRET_KEY/etc before any import
+│   │   ├── test_auth.py             # 40+ tests: register, login, lockout, protected routes
+│   │   ├── test_security_foundation.py  # Security headers, CORS, global error handler
+│   │   ├── test_signing.py          # 50+ tests: sign, verify, replay, FastAPI dependency
+│   │   ├── test_deployment.py       # Settings validation, startup check, systemd file assertions
+│   │   ├── test_rotate_keys.py      # Key rotation: no-op, single, multi, MultiFernet, errors
+│   │   ├── test_garden.py           # Bed/placement CRUD, auth, cross-user isolation
+│   │   ├── test_plants.py           # Plant catalog listing and zone filtering
+│   │   ├── test_moisture.py         # Moisture submit, list, latest; input validation
+│   │   ├── test_fertilizer_log.py   # Fertilizer log CRUD and ownership
+│   │   ├── test_recommendations.py  # Recommendation engine rules and service
+│   │   ├── test_dashboard.py        # Dashboard aggregation
+│   │   ├── test_weather.py          # OWM integration, cache, frost, key priority
+│   │   ├── test_settings.py         # Settings read/patch, zone/location/api_key
+│   │   └── test_models.py           # ORM model integrity checks
+│   │
+│   ├── deploy/
+│   │   └── garden.service           # systemd unit file for Pi deployment
+│   ├── rotate_keys.py               # Three-phase Fernet key rotation CLI
+│   ├── requirements.txt             # Pinned Python dependencies
+│   ├── alembic.ini                  # Alembic config (DATABASE_URL loaded dynamically)
+│   ├── pytest.ini                   # testpaths=tests, asyncio_mode=auto
+│   ├── .env.example                 # Template for .env; all vars documented inline
+│   └── garden.db                    # SQLite database (gitignored in production)
+│
+└── frontend/
+    ├── src/
+    │   ├── main.tsx                 # React StrictMode root mount
+    │   ├── App.tsx                  # Root component: token state, page routing (useState)
+    │   ├── api/
+    │   │   ├── client.ts            # apiFetch() wrapper: auth header, 401 auto-logout
+    │   │   ├── auth.ts              # login(), register()
+    │   │   ├── garden.ts            # beds + placements + plant catalog
+    │   │   ├── moisture.ts          # submitReading(), listReadings(), getLatestReading()
+    │   │   ├── fertilizer.ts        # listFertilizerLogs(), createFertilizerLog(), deleteFertilizerLog()
+    │   │   ├── settings.ts          # getSettings(), patchSettings()
+    │   │   ├── weather.ts           # getWeather()
+    │   │   └── dashboard.ts         # getDashboard()
+    │   └── components/
+    │       ├── LoginPage.tsx         # Username/password form
+    │       ├── RegisterPage.tsx      # Registration form
+    │       ├── DashboardPage.tsx     # Main view: weather, recommendations, bed summaries + moisture log
+    │       ├── GardenPage.tsx        # Bed list + per-bed placement editor
+    │       ├── BedCard.tsx           # Per-bed grid editor: add/move/remove plants
+    │       ├── SettingsPage.tsx      # Zone, location, OWM API key
+    │       ├── WeatherWidget.tsx     # Current conditions + 7-day forecast strip
+    │       ├── MoistureWidget.tsx    # Historical moisture chart for a bed
+    │       └── FertilizerLogPanel.tsx  # Fertilizer log list + add form
+    ├── index.html                   # Vite entry point
+    ├── vite.config.ts               # /api proxy → http://localhost:8000
+    ├── package.json                 # React 19, TypeScript 6, Vite 8
+    └── dist/                        # Production build output (gitignored)
+```
+
+---
+
+## 5. Core Components
+
+### `app/main.py` — Application factory
+
+Defines the FastAPI app with a lifespan context manager that:
+1. Calls `setup_logging()` (rotating file + console, with sensitive-field filter)
+2. Calls `check_production_https(settings)` — raises `RuntimeError` if production and cert files are missing
+3. Creates all SQLAlchemy tables via `Base.metadata.create_all(bind=engine)`
+4. Seeds the plant catalog via `seed_plants(db)`
+
+Middleware registration order (outer → inner):
+- `SecurityHeadersMiddleware` (registered second, executes first in ASGI wrapping order)
+- `CORSMiddleware` (registered first, executes second)
+
+The `RequestValidationError` handler strips the Pydantic `input` field (which contains the raw submitted value) before logging, so passwords and API keys never appear in logs. It returns the generic string `"Invalid request data."` to the client.
+
+In production (`ENV=production`): `/docs`, `/redoc`, and `/test-crash` are all absent.
+
+### `app/config.py` — Settings
+
+`Settings(BaseSettings)` loads from `.env` and validates at startup:
+- `SECRET_KEY` and `JWT_SECRET_KEY` must be ≥ 32 characters.
+- `FIELD_ENCRYPTION_KEY` must be one or more valid Fernet keys (comma-separated for rotation). The `fernet` property returns a `MultiFernet` so the first key encrypts new data and all keys can decrypt.
+- When `ENV=production`, `SSL_CERTFILE` and `SSL_KEYFILE` must both be non-empty (enforced by `model_validator`).
+- `allowed_origins_list` parses the comma-separated `ALLOWED_ORIGINS` string into a list.
+
+The module-level singleton `settings = Settings()` is imported everywhere. If any validation fails the process exits before FastAPI starts serving.
+
+### `app/database.py` — Database session
+
+- A SQLAlchemy `event.listens_for(Engine, "connect")` listener runs `PRAGMA foreign_keys=ON` on every new SQLite connection, enabling FK enforcement that SQLite turns off by default.
+- `get_db()` is a FastAPI dependency that yields a `SessionLocal` and closes it in the `finally` block.
+
+### `app/auth/hashing.py` — Password security
+
+`hash_password` calls `bcrypt.hashpw` with a fresh `gensalt()` per hash. `dummy_verify` runs a bcrypt comparison against a module-level dummy hash `_DUMMY_HASH` and is called on the unknown-username login path to normalise response timing and prevent enumeration.
+
+### `app/auth/jwt_utils.py` — JWT
+
+Tokens contain `sub` (user ID as string), `exp`, `iat`, and `type: "access"`. Algorithm is HS256; expiry defaults to 60 minutes. `decode_access_token` raises `JWTError` on invalid signature or expiry; the caller (`dependencies/auth.py`) catches it and raises HTTP 401.
+
+### `app/middleware/security_headers.py` — Security headers
+
+A pure ASGI class (not a Starlette middleware subclass) that intercepts the `http.response.start` message and mutates its headers. It also wraps the inner app in a `try/except Exception` to catch unhandled exceptions that would otherwise bypass header injection via `ServerErrorMiddleware`.
+
+### `app/signing.py` — HMAC request signing
+
+`RequestSigner` produces and verifies four-header HMAC-SHA256 signatures:
+- `X-Timestamp` (UTC epoch int)
+- `X-Key-Id` (signer identity)
+- `X-Nonce` (32-char hex, `secrets.token_hex(16)`)
+- `X-Signature` (SHA-256 HMAC hex of `"METHOD:ts:endpoint:key_id:nonce"`)
+
+Verification order: key_id → timestamp parse → timestamp window (±60 s) → constant-time HMAC compare → nonce (replay check). The nonce store is only updated on cryptographically valid signatures to prevent nonce-exhaustion attacks. The store is a thread-safe `dict` with per-nonce expiry.
+
+### `app/recommendations/engine.py` — Recommendation rules
+
+All functions are pure: they take data as arguments, return `list[Recommendation]`, and have no I/O. Rules:
+- **`watering_recs`**: moisture below threshold → `"water"` (high); if rain forecast in next 2 days → `"no_water_rain"` (low)
+- **`frost_recs`**: plant is `frost_sensitive` and forecast shows frost in next 3 days → `"cover_frost"` (high)
+- **`fertilizer_recs`**: no history or `days_since >= interval` → `"fertilize"` (medium)
+- **`zone_recs`**: user zone outside `[zone_min, zone_max]` → `"zone_warning"` (low)
+
+### `app/recommendations/service.py` — Recommendation service
+
+`get_recommendations_for_user` loads beds + placements + plants in a single `selectinload` query, then calls `_latest_moisture_per_bed` and `_latest_fertilizer_per_placement` (each uses a window-function-style subquery for O(1) round trips regardless of record count), then fetches weather. `compute_recommendations` is the pure combiner that calls `engine.generate_recommendations` per placement.
+
+`GET /dashboard` reuses `compute_recommendations` directly to avoid a second round of DB queries — it fetches all the same data in parallel with the dashboard bed query.
+
+### `app/weather/` — Weather subsystem
+
+Key resolution priority (in `service.py`):
+1. User's personal OWM key, decrypted from `users.encrypted_api_key` via Fernet
+2. Server-level `OPENWEATHER_API_KEY` from `.env`
+3. `None` → returns `WeatherResponse(available=False, reason="no_key")`
+
+`owm.py` makes two sequential calls: geocoding API (location string → lat/lon) then One Call 3.0 (current + 8-day daily). All outbound requests carry HMAC signing headers via `_signer` (though OWM ignores them — the signing discipline is applied uniformly to all external calls). The timeout is 10 s. Any exception is caught by the service layer and returned as `available=False, reason="api_error"`.
+
+`cache.py` is an in-process, thread-safe `dict`-backed cache with a 1-hour TTL keyed by user ID. It survives concurrent requests within a single process but does not survive restarts.
+
+### `app/sensors/` — Sensor abstraction
+
+`MoistureSensor` is an ABC with `read(bed_id)` and `source_name`. The module-level `_active` is a `ManualSensor` instance. To add a hardware sensor (e.g. Xiaomi Mi Flora BLE), implement the ABC and call `set_sensor(your_sensor)` at startup. The moisture router calls `get_sensor().source_name` to tag each stored reading.
+
+### `rotate_keys.py` — Fernet key rotation
+
+Three-phase atomic rotation script (see [Fernet key rotation](#fernet-key-rotation-1) for operational details):
+1. Writes `NEW,OLD` to `.env` — app can now decrypt both
+2. Re-encrypts all `users.encrypted_api_key` rows in a single DB transaction
+3. Writes only `NEW` to `.env` — old key is retired
+
+Writes to `.env` use `os.replace()` on a `.tmp` sibling for atomicity.
+
+---
+
+## 6. Data Model
+
+All tables are defined in `backend/app/models/`. SQLite FK cascade is enforced via the `PRAGMA foreign_keys=ON` listener.
+
+### `users`
+
+```
+id                   INTEGER  PK
+username             VARCHAR(50)  UNIQUE NOT NULL
+hashed_password      VARCHAR(255) NOT NULL       -- bcrypt output
+zone                 VARCHAR(10)  NOT NULL DEFAULT '6a'   -- USDA zone e.g. "6a"
+location             VARCHAR(200) NULLABLE        -- city/region for OWM geocoding
+is_active            BOOLEAN     NOT NULL DEFAULT TRUE
+encrypted_api_key    TEXT        NULLABLE        -- Fernet(personal OWM key); never returned to client
+failed_login_attempts INTEGER   NOT NULL DEFAULT 0
+locked_until         DATETIME    NULLABLE        -- UTC; NULL when not locked
+created_at           DATETIME    NOT NULL
+```
+
+`encrypted_api_key` is stored as base64-encoded Fernet ciphertext. The `SettingsResponse` schema exposes only `has_api_key: bool` — the key itself is never serialised into any response.
+
+### `beds`
+
+```
+id          INTEGER  PK
+user_id     INTEGER  FK→users.id  ON DELETE CASCADE  NOT NULL  INDEX
+name        VARCHAR(200) NOT NULL
+notes       TEXT     NULLABLE
+created_at  DATETIME NOT NULL
+```
+
+### `plants` (seed catalog — read-only at runtime)
+
+```
+id                      INTEGER PK
+name                    VARCHAR(100) UNIQUE NOT NULL  INDEX
+days_between_watering   INTEGER NOT NULL
+moisture_threshold      INTEGER NOT NULL  -- soil moisture % below which watering triggers
+fertilizer_type         VARCHAR(50) NOT NULL  -- "balanced"|"nitrogen-rich"|"phosphorus-rich"|"light"|"none"
+fertilizer_interval_days INTEGER NOT NULL  -- 0 when fertilizer_type="none"
+zone_min                VARCHAR(10) NOT NULL  -- USDA zone string e.g. "3a"
+zone_max                VARCHAR(10) NOT NULL
+frost_sensitive         BOOLEAN NOT NULL DEFAULT FALSE  -- killed/damaged by frost in growing season
+notes                   TEXT NOT NULL DEFAULT ''
+```
+
+The seed catalog is 30 plants spanning zones 3a–11b. `frost_sensitive=True` for plants like tomatoes, peppers, basil, cucumbers, summer squash. `frost_sensitive=False` for cool-season plants like spinach, lettuce, carrots, peas.
+
+### `plant_placements`
+
+```
+id           INTEGER  PK
+bed_id       INTEGER  FK→beds.id  ON DELETE CASCADE  NOT NULL  INDEX
+plant_id     INTEGER  FK→plants.id  NOT NULL
+grid_row     INTEGER  NOT NULL   -- [0, 999]
+grid_col     INTEGER  NOT NULL   -- [0, 999]
+planted_date DATE     NOT NULL
+notes        TEXT     NULLABLE
+created_at   DATETIME NOT NULL
+
+UNIQUE(bed_id, grid_row, grid_col)  -- enforced in DB and caught as 409 in the router
+```
+
+### `moisture_readings`
+
+```
+id           INTEGER  PK
+bed_id       INTEGER  FK→beds.id  ON DELETE CASCADE  NOT NULL  INDEX
+moisture_pct FLOAT    NOT NULL   -- [0.0, 100.0]
+source       VARCHAR(50) NOT NULL DEFAULT 'manual'  -- "manual" or sensor identifier
+read_at      DATETIME NOT NULL   -- user-supplied or server time at submission
+created_at   DATETIME NOT NULL
+```
+
+`read_at` is validated by `MoistureCreate` to not be more than 5 minutes in the future.
+
+### `fertilizer_logs`
+
+```
+id             INTEGER  PK
+placement_id   INTEGER  FK→plant_placements.id  ON DELETE CASCADE  NOT NULL  INDEX
+applied_date   DATE     NOT NULL
+product_name   VARCHAR(200) NOT NULL
+quantity       FLOAT    NULLABLE
+unit           VARCHAR(20)  NULLABLE   -- e.g. "g", "oz", "tbsp"
+notes          TEXT     NULLABLE
+created_at     DATETIME NOT NULL
+```
+
+### Entity relationships
+
+```
+User  1──* Bed
+Bed   1──* PlantPlacement
+Plant *──* PlantPlacement   (many beds can contain the same plant species)
+PlantPlacement 1──* MoistureReading  (via Bed, one reading per bed not per plant)
+PlantPlacement 1──* FertilizerLog
+```
+
+Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single moisture reading applies to the entire bed. The recommendation engine uses the latest reading per bed when evaluating all plants in that bed.
+
+### Schema evolution (Alembic migrations)
+
+| Revision | Change |
+|----------|--------|
+| `19aacb750444` | Added `moisture_readings.source` (server_default `'manual'`) |
+| `a1e374062d82` | Added `users.location` (nullable) |
+| `694107b5b327` | Added `plants.frost_sensitive` (server_default `0`); backfilled 16 frost-sensitive plants |
+
+The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
+
+---
+
+## 7. API Reference
+
+All routes return JSON. Auth-required routes expect `Authorization: Bearer <token>`. Validation errors return HTTP 422 with body `{"detail": "Invalid request data."}` — the specific field errors are logged server-side only.
+
+### System
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/health` | No | Returns `{"status": "ok"}` |
+
+### Auth (`/auth`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `/auth/register` | No | `{username, password}` | `201 UserResponse` |
+| `POST` | `/auth/login` | No | `{username, password}` | `200 TokenResponse` |
+| `GET` | `/auth/me` | Yes | — | `200 UserResponse` |
+
+**`RegisterRequest`** validation: username 3–50 chars, `[A-Za-z0-9_-]+` only; password 8–128 chars.
+
+**`LoginRequest`** validation: username ≤ 50 chars, password ≤ 128 chars (no complexity check on login).
+
+**`TokenResponse`**: `{access_token: str, token_type: "bearer"}`.
+
+**`UserResponse`**: `{id, username, zone, created_at}`. No password hash, no API key, no is_active.
+
+All auth errors return `"Invalid credentials."` — lockout state is indistinguishable from wrong password.
+
+### Plants (`/plants`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| `GET` | `/plants` | Yes | Optional `?zone=6a` query param filters to zone-compatible plants |
+| `GET` | `/plants/{plant_id}` | Yes | |
+
+**`PlantResponse`**: `{id, name, days_between_watering, moisture_threshold, fertilizer_type, fertilizer_interval_days, zone_min, zone_max, frost_sensitive, notes}`.
+
+Invalid `zone` query param returns 422.
+
+### Garden (`/beds`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `/beds` | Yes | `BedCreate` | `201 BedResponse` |
+| `GET` | `/beds` | Yes | — | `200 list[BedResponse]` |
+| `PUT` | `/beds/{bed_id}` | Yes | `BedUpdate` | `200 BedResponse` |
+| `DELETE` | `/beds/{bed_id}` | Yes | — | `204` |
+| `POST` | `/beds/{bed_id}/placements` | Yes | `PlacementCreate` | `201 PlacementResponse` |
+| `GET` | `/beds/{bed_id}/placements` | Yes | — | `200 list[PlacementResponse]` |
+| `PUT` | `/beds/{bed_id}/placements/{placement_id}` | Yes | `PlacementUpdate` | `200 PlacementResponse` |
+| `DELETE` | `/beds/{bed_id}/placements/{placement_id}` | Yes | — | `204` |
+
+**`BedCreate`**: `{name: str (1–200 chars, trimmed), notes?: str (max 2000)}`.
+
+**`PlacementCreate`**: `{plant_id: int (>0), grid_row: int (0–999), grid_col: int (0–999), planted_date: date, notes?: str (max 2000)}`.
+
+Accessing another user's bed returns 404 (not 403) to avoid leaking existence.
+
+Grid cell conflict returns 409 `"Grid position already occupied."`.
+
+**`PlacementResponse`** includes `plant_name` (joined from `plants` table, not a stored column).
+
+### Moisture (`/beds/{bed_id}/moisture`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `/beds/{bed_id}/moisture` | Yes | `MoistureCreate` | `201 MoistureResponse` |
+| `GET` | `/beds/{bed_id}/moisture` | Yes | `?limit=50` (1–500) | `200 list[MoistureResponse]` |
+| `GET` | `/beds/{bed_id}/moisture/latest` | Yes | — | `200 MoistureResponse \| null` |
+
+**`MoistureCreate`**: `{moisture_pct: float (0.0–100.0), read_at?: datetime}`. `read_at` must not be more than 5 minutes in the future.
+
+### Fertilizer Logs (`/beds/{bed_id}/placements/{placement_id}/fertilizer-logs`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `…/fertilizer-logs` | Yes | `FertilizerLogCreate` | `201 FertilizerLogResponse` |
+| `GET` | `…/fertilizer-logs` | Yes | — | `200 list[FertilizerLogResponse]` |
+| `DELETE` | `…/fertilizer-logs/{log_id}` | Yes | — | `204` |
+
+**`FertilizerLogCreate`**: `{applied_date: date, product_name: str (1–200, trimmed), quantity?: float (>0), unit?: str (max 20), notes?: str (max 1000)}`.
+
+### Settings (`/settings`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `GET` | `/settings` | Yes | — | `200 SettingsResponse` |
+| `PATCH` | `/settings` | Yes | `SettingsPatchRequest` | `200 SettingsResponse` |
+
+**`SettingsResponse`**: `{username, zone, has_api_key: bool, location: str | null}`. The API key itself is never returned.
+
+**`SettingsPatchRequest`**: All fields optional. `zone` must be a valid USDA zone (3a–11b). `api_key`: `undefined` = leave unchanged; `""` = clear stored key; non-empty = encrypt and store. `location`: `undefined` = leave unchanged; `""` = clear; non-empty = set.
+
+### Weather (`/weather`)
+
+| Method | Path | Auth | Response |
+|--------|------|------|----------|
+| `GET` | `/weather` | Yes | `200 WeatherResponse` |
+
+**`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, cached_at: datetime|null}`.
+
+`frost_alert` is `true` if `current.temp_f <= frost_threshold_f` OR any of the next 3 forecast days has `frost_risk: true`.
+
+The endpoint never returns an HTTP error for weather failures — it always returns 200 with `available: false` and a `reason`.
+
+### Recommendations (`/recommendations`)
+
+| Method | Path | Auth | Response |
+|--------|------|------|----------|
+| `GET` | `/recommendations` | Yes | `200 RecommendationsResponse` |
+
+**`RecommendationsResponse`**: `{beds: BedRecommendations[], generated_at: datetime}`.
+
+Each `Recommendation` has `kind` (`"water"|"no_water_rain"|"cover_frost"|"fertilize"|"zone_warning"`), `message` (human-readable), and `priority` (`"high"|"medium"|"low"`).
+
+### Dashboard (`/dashboard`)
+
+| Method | Path | Auth | Response |
+|--------|------|------|----------|
+| `GET` | `/dashboard` | Yes | `200 DashboardResponse` |
+
+`DashboardResponse` is a superset of the recommendations response — it adds `beds: BedSummary[]` where each `BedSummary` includes the latest `MoistureSummary` and the list of `PlacementResponse` objects. Designed to power the main dashboard view with a single HTTP request.
+
+Query strategy: one `selectinload` query for beds + placements + plant names, then two aggregate subqueries for latest moisture and fertilizer, then one weather fetch — total of 4 DB round trips and at most 1 OWM call (cache hit is 0).
+
+---
+
+## 8. Authentication & Authorization
+
+### Registration
+
+`POST /auth/register` validates the request via `RegisterRequest` (Pydantic), checks for a duplicate username (`db.query(User).filter(User.username == body.username).first()`), then calls `hash_password(body.password)` (bcrypt with random salt) and writes the `User` row. The default zone is `"6a"`.
+
+### Login
+
+`POST /auth/login` (`backend/app/routers/auth.py`):
+
+```
+1. Look up user by username
+   - If not found → dummy_verify(password) → 401 "Invalid credentials."
+     (dummy_verify runs bcrypt to equalise timing with the found-user path)
+
+2. Lockout check (BEFORE password verify)
+   - If locked_until is set and not expired → 401 "Invalid credentials."
+   - If lock has expired → clear failed_login_attempts and locked_until
+
+3. verify_password(password, user.hashed_password)
+   - If wrong → increment failed_login_attempts
+   - If failed_login_attempts >= 5 → set locked_until = now + 15 min → 401
+   - If correct → reset failed_login_attempts = 0, locked_until = None
+   - Return TokenResponse with create_access_token(user.id)
+```
+
+All login failures return the identical error message `"Invalid credentials."` regardless of whether the account doesn't exist, the password is wrong, or the account is locked.
+
+### Token
+
+JWTs are HS256-signed with `JWT_SECRET_KEY`. Payload: `{"sub": "<user_id>", "exp": ..., "iat": ..., "type": "access"}`. Default expiry: 60 minutes.
+
+### Token storage (frontend)
+
+The token is stored in `localStorage` under the key `auth_token` (`frontend/src/App.tsx:13`). On every API call, `apiFetch` reads it and adds `Authorization: Bearer <token>`. On a 401 response, `apiFetch` removes `auth_token` from `localStorage`, which causes the React state to return to the login page on the next render cycle.
+
+### Route protection
+
+`get_current_user` (`backend/app/dependencies/auth.py`) is a FastAPI `Depends` used on every protected route:
+1. Extracts the Bearer token via `HTTPBearer(auto_error=False)` — `auto_error=False` means no token returns `None` (so we can return 401 instead of HTTPBearer's default 403).
+2. Calls `decode_access_token(credentials.credentials)` — raises `JWTError` if invalid/expired.
+3. Fetches `User` by `payload["sub"]` and checks `user.is_active`.
+4. Returns the `User` ORM object, which routes then use directly.
+
+### Resource ownership
+
+`get_user_bed(bed_id, user, db)` (`backend/app/dependencies/bed.py`) checks `bed.user_id == user.id` and raises 404 (not 403) if the bed doesn't belong to the requesting user. This prevents cross-user resource enumeration.
+
+---
+
+## 9. Security Measures
+
+### Input validation and sanitisation
+
+All external input passes through Pydantic v2 schemas before reaching any router logic:
+- String fields have explicit `min_length`, `max_length`, and `Field(...)` constraints
+- `username` is validated against `r"[A-Za-z0-9_-]+"` (no spaces, no special chars) (`backend/app/schemas/auth.py:19`)
+- `password` is capped at 128 characters on both register and login to prevent DoS via bcrypt with long inputs
+- `moisture_pct` is `ge=0.0, le=100.0` (`backend/app/schemas/moisture.py:8`)
+- `grid_row`/`grid_col` are `ge=0, le=999`
+- `zone` is validated against `VALID_ZONES` (the 18 valid USDA zone strings)
+- `api_key` is capped at 256 characters; `location` at 200 characters
+- `read_at` must not be more than 5 minutes in the future
+
+Validation errors return HTTP 422 with the generic body `{"detail": "Invalid request data."}`. The raw Pydantic error (which includes the submitted value in `input`) is stripped before logging (`backend/app/main.py:79`).
+
+### SQL injection protection
+
+All DB access uses SQLAlchemy ORM queries or parameterised `text()` calls with `.bindparams()`. Raw string interpolation into SQL is never used.
+
+### CORS
+
+`CORSMiddleware` is configured with `allow_origins=settings.allowed_origins_list` — a parsed list from the `ALLOWED_ORIGINS` env var. Wildcards are never used. Unknown origins are not reflected. Allowed methods: `GET, POST, PUT, DELETE, PATCH`. Allowed headers: `Authorization, Content-Type` only.
+
+Tests confirm this in `test_security_foundation.py:TestCORS`.
+
+### Security headers (every response)
+
+Applied by `SecurityHeadersMiddleware` on every HTTP response including 500s:
+
+| Header | Value | Purpose |
+|--------|-------|---------|
+| `X-Frame-Options` | `DENY` | Prevents clickjacking |
+| `X-Content-Type-Options` | `nosniff` | Prevents MIME sniffing |
+| `Content-Security-Policy` | `default-src 'self'` | Restricts resource loading to same origin |
+| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | 2-year HSTS; browsers refuse plain HTTP after first visit |
+| `Referrer-Policy` | `no-referrer` | No referrer header on cross-origin requests |
+
+The middleware catches unhandled exceptions and returns a generic 500 response *with security headers* (`backend/app/middleware/security_headers.py:49`). This matters because FastAPI's `ServerErrorMiddleware` sits outside the middleware stack and would bypass header injection.
+
+### Error response sanitisation
+
+- All unhandled exceptions return `{"detail": "An internal error occurred."}` — no stack traces, no file paths, no exception messages.
+- All JWT errors return `{"detail": "Invalid or expired token."}`.
+- All auth failures return `{"detail": "Invalid credentials."}` — locked accounts, wrong passwords, and nonexistent users are indistinguishable.
+- `RequestValidationError` returns `{"detail": "Invalid request data."}`.
+
+### Account lockout (brute force protection)
+
+After 5 consecutive failed login attempts, `locked_until` is set to `now + 15 minutes`. Subsequent login attempts (including correct passwords) return 401 until the lock expires. The lock check runs *before* `verify_password`, so the failure counter does not increment while the account is locked (`backend/app/routers/auth.py:65`).
+
+### Timing attack prevention
+
+`dummy_verify(password)` (`backend/app/auth/hashing.py:16`) runs a full bcrypt comparison against `_DUMMY_HASH` (computed once at module load) when the username is not found. This ensures that the "user not found" path takes approximately the same time as the "user found, wrong password" path, preventing username enumeration via response timing.
+
+### Secrets management
+
+| Secret | How stored | How generated |
+|--------|-----------|---------------|
+| `SECRET_KEY` | `.env` (never in code) | `secrets.token_hex(32)` |
+| `JWT_SECRET_KEY` | `.env` (never in code) | `secrets.token_hex(32)` |
+| `FIELD_ENCRYPTION_KEY` | `.env` (never in code) | `Fernet.generate_key()` |
+| `OPENWEATHER_API_KEY` | `.env` (server-level) | OWM dashboard |
+| Per-user OWM keys | `users.encrypted_api_key` (Fernet-encrypted) | Entered by user |
+
+The `.env` file should be `chmod 600` and never committed to version control. The `.gitignore` excludes `.env`. `FIELD_ENCRYPTION_KEY` can be rotated without downtime using `rotate_keys.py` (see [Fernet key rotation](#fernet-key-rotation-1)).
+
+### Fernet field encryption
+
+Per-user OWM API keys are encrypted at rest using `cryptography.fernet.MultiFernet`. The active key is always the first in the comma-separated `FIELD_ENCRYPTION_KEY` list; all listed keys can decrypt (enabling zero-downtime rotation). The plaintext key is never logged or returned in any API response.
+
+### HMAC-SHA256 request signing
+
+`RequestSigner` is used for all outbound OWM HTTP requests (`backend/app/weather/service.py:28`). The signing headers bind the method, timestamp (±60 s window), endpoint path, key ID, and a 16-byte random nonce. Constant-time `hmac.compare_digest` is used for the HMAC comparison. Nonces are stored and replays are rejected. The `require_signed_request(signer)` FastAPI dependency (`backend/app/dependencies/signing.py`) can protect inbound endpoints (e.g. for a future sensor push API).
+
+### TLS enforcement (production)
+
+Two layers:
+1. `Settings.validate_production_requirements` (pydantic `model_validator`) raises `ValidationError` at startup if `ENV=production` and either SSL path is empty.
+2. `check_production_https(settings)` (`backend/app/startup.py:16`) checks that the cert files actually *exist on disk* before the server accepts connections.
+
+In production, uvicorn is launched with `--ssl-certfile` and `--ssl-keyfile` by the systemd unit.
+
+### Log sanitisation
+
+`_SensitiveDataFilter` (`backend/app/logging_config.py:13`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted.
+
+### Logging configuration
+
+`setup_logging()` sets up:
+- A `RotatingFileHandler`: 10 MB max size, 5 backups (sized for SD card use on Pi)
+- A `StreamHandler` for console/journal
+- Both handlers use `_SensitiveDataFilter`
+
+Security-significant events logged under `garden.security` logger: register, login success/failure, account lockout, zone/location/API key changes, JWT validation failures.
+
+### Production endpoint policy
+
+When `ENV=production`:
+- `/docs` (Swagger UI) → `None` (not registered)
+- `/redoc` → `None` (not registered)
+- `/test-crash` → not registered
+
+### systemd service hardening
+
+`backend/deploy/garden.service` includes:
+
+```ini
+PrivateTmp=true          # private /tmp namespace
+NoNewPrivileges=true     # process cannot gain new privileges
+AmbientCapabilities=CAP_NET_BIND_SERVICE  # bind port 443 as non-root
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+User=garden              # runs as unprivileged garden service account
+```
+
+### Dependency vulnerability posture
+
+All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17). The recommended update process is one package at a time with test suite validation before merging. No automated vulnerability scanning (e.g. Dependabot) is currently configured.
+
+### Known non-hardened areas
+
+- **No HTTP rate limiting** beyond the 5-attempt account lockout. There is no request-rate middleware or integration with fail2ban.
+- **JWT stored in `localStorage`** — accessible to JavaScript and therefore to any XSS. The CSP (`default-src 'self'`) provides mitigation, but `httpOnly` cookies would be more robust.
+- **Nonce store is in-process memory** — cleared on restart. In a multi-process deployment (not currently used — single worker), replay protection would be ineffective.
+
+---
+
+## 10. Testing
+
+**Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
+
+**Total collected**: **474 tests** across 14 test files.
+
+**Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
+
+**Test client**: `fastapi.testclient.TestClient` (Starlette/httpx under the hood), created with `raise_server_exceptions=False` so 500 responses are returned as HTTP responses rather than propagated as Python exceptions.
+
+### Test coverage by file
+
+| File | What's covered |
+|------|----------------|
+| `test_auth.py` | Registration (valid, duplicate, invalid username/password), login (success, wrong password, unknown user), lockout (5 failures, lock blocks correct pwd, counter invariant while locked, lock expiry, counter reset), protected routes (valid/missing/invalid/expired/tampered tokens) |
+| `test_security_foundation.py` | All 5 security headers on success/404/500, global exception handler (generic message, no traceback/path leakage), CORS (unknown origin blocked, allowed origin reflected, preflight) |
+| `test_signing.py` | `sign()` header structure, `verify()` accept/reject (expired past/future, wrong key, bad timestamp, tampered sig, wrong endpoint, wrong method, different secrets, replay, nonce not consumed on bad sig), anomaly logging, FastAPI dependency integration |
+| `test_deployment.py` | Settings validator (production requires both SSL paths), `check_production_https` (missing cert/key/both, files exist, dev/test no-op, error message content), systemd service file assertions (13 assertions on directives), production endpoint policy (docs/redoc/crash absent) |
+| `test_rotate_keys.py` | No-op rotation, single key plaintext preservation, old key cannot decrypt new ciphertext, no .tmp file left behind, multiple users, MultiFernet chain, repeated rotation, DB failure rollback (transition state in .env), missing .env/key error exits |
+| `test_garden.py` | Bed CRUD, auth on all routes, cross-user isolation (can't read/modify other user's beds), placement CRUD, position conflict (409), cascade delete |
+| `test_plants.py` | List all plants, zone filter |
+| `test_moisture.py` | Submit reading, list readings with limit, get latest (null/present), input validation (out-of-range moisture_pct, future read_at) |
+| `test_fertilizer_log.py` | Create/list/delete logs, ownership chain (bed → placement → log) |
+| `test_recommendations.py` | All four rule functions (watering/frost/fertilizer/zone), service aggregation |
+| `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
+| `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert logic, cache hit/miss/invalidation, user key priority over server key |
+| `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
+| `test_models.py` | ORM model field integrity |
+
+### Running tests
+
+```bash
+cd backend
+source .venv/bin/activate
+pytest                    # run all 474 tests
+pytest -v                 # verbose output
+pytest tests/test_auth.py # single file
+pytest -k "lockout"       # by keyword
+```
+
+`conftest.py` sets all required env vars (`ENV=test`, `SECRET_KEY`, `JWT_SECRET_KEY`, `FIELD_ENCRYPTION_KEY`, `DATABASE_URL=sqlite:///:memory:`, etc.) before any app module is imported, so no `.env` file is needed to run the test suite.
+
+---
+
+## 11. Local Development Setup
+
+### Prerequisites
+
+| Tool | Version |
+|------|---------|
+| Python | 3.11+ |
+| Node.js | 18+ |
+| npm | 9+ |
+
+### 1 — Clone and configure
+
+```bash
+git clone <repo-url> garden-dashboard
+cd garden-dashboard/backend
+cp .env.example .env
+```
+
+Generate secrets and fill in all `REPLACE_WITH_*` placeholders in `.env`:
+
+```bash
+# SECRET_KEY
+python3 -c "import secrets; print(secrets.token_hex(32))"
+
+# JWT_SECRET_KEY (run again — must differ from SECRET_KEY)
+python3 -c "import secrets; print(secrets.token_hex(32))"
+
+# FIELD_ENCRYPTION_KEY
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Leave `SSL_CERTFILE` and `SSL_KEYFILE` empty and `ENV=development` for local use.
+
+### 2 — Backend
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+The lifespan creates all DB tables and seeds the plant catalog on first start. The SQLite file is `backend/garden.db`.
+
+### 3 — Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev     # Vite dev server on http://localhost:5173
+```
+
+`vite.config.ts` proxies `/api/*` → `http://localhost:8000/*` (stripping the `/api` prefix). Open `http://localhost:5173` in a browser.
+
+### 4 — Running the test suite
+
+```bash
+cd backend
+source .venv/bin/activate
+pytest          # all 474 tests; no .env required
+```
+
+### Development vs production behaviour differences
+
+| Behaviour | `ENV=development` | `ENV=production` |
+|-----------|------------------|-----------------|
+| TLS required | No | Yes (hard startup failure) |
+| `/docs` and `/redoc` | Available | Disabled |
+| `/test-crash` endpoint | Available | Absent |
+
+---
+
+## 12. Deployment
+
+The intended target is a Raspberry Pi running Raspberry Pi OS Bookworm (64-bit). The backend runs as a systemd service on port 443 with TLS.
+
+### 1 — Prepare the Pi
+
+```bash
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y git python3 python3-venv python3-pip openssl curl
+
+# Node.js 18+ (one-time frontend build)
+curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+sudo apt install -y nodejs
+```
+
+### 2 — Create service account and install directory
+
+This is a one-time setup. It creates a dedicated system account that owns the running process without a login shell, and gives the `pi` user group-write access so routine updates don't require `sudo`.
+
+```bash
+# Dedicated, unprivileged service account — no home directory, no login shell
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin garden
+
+# Create the install root, owned by the new account
+sudo mkdir -p /opt/garden-dashboard
+sudo chown garden:garden /opt/garden-dashboard
+
+# Add pi to the garden group so git pull / npm build work without sudo
+sudo usermod -aG garden pi
+
+# Group-writable + setgid so files created here inherit the garden group
+sudo chmod 2775 /opt/garden-dashboard
+
+# Log out and back in (or run: newgrp garden) for group membership to take effect
+```
+
+### 3 — Clone and install
+
+Because `pi` is now in the `garden` group and the directory is group-writable, the clone runs as `pi` — no `sudo` needed.
+
+```bash
+git clone <repo-url> /opt/garden-dashboard
+cd /opt/garden-dashboard/backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 4 — Configure `.env` for production
+
+```bash
+cp .env.example .env
+# Fill in all values (see below), then lock ownership to the garden account.
+# pi created the file, so the chown must happen AFTER it is filled in:
+sudo chown garden:garden /opt/garden-dashboard/backend/.env
+sudo chmod 600 /opt/garden-dashboard/backend/.env
+```
+
+The `chmod 600` keeps the file unreadable to the group even though the rest of the directory is group-writable — this is intentional.
+
+Required production values:
+
+```ini
+ENV=production
+DATABASE_URL=sqlite:////opt/garden-dashboard/backend/garden.db
+SSL_CERTFILE=/etc/garden/fullchain.pem
+SSL_KEYFILE=/etc/garden/privkey.pem
+ALLOWED_ORIGINS=https://192.168.1.42    # your Pi's LAN IP
+LOG_FILE=/opt/garden-dashboard/backend/logs/garden.log
+```
+
+### 5 — Generate a TLS certificate
+
+#### Option A — Self-signed (local network, recommended)
+
+```bash
+sudo mkdir -p /etc/garden
+sudo openssl req -x509 -newkey rsa:4096 -nodes \
+  -keyout /etc/garden/privkey.pem \
+  -out /etc/garden/fullchain.pem \
+  -days 825 \
+  -subj "/CN=garden.local" \
+  -addext "subjectAltName=IP:192.168.1.42,DNS:garden.local"
+
+sudo chown pi:pi /etc/garden/privkey.pem /etc/garden/fullchain.pem
+sudo chmod 600 /etc/garden/privkey.pem
+sudo chmod 644 /etc/garden/fullchain.pem
+```
+
+To remove browser warnings, install `fullchain.pem` as a trusted CA on each device:
+- **macOS**: double-click `.pem` → Keychain Access → Always Trust
+- **iOS**: AirDrop → Settings → Profile Downloaded → Install → General → About → Certificate Trust Settings
+- **Android**: Settings → Security → Install from storage
+- **Windows**: double-click → Install Certificate → Local Machine → Trusted Root Certification Authorities
+
+#### Option B — Let's Encrypt (Pi with public domain)
+
+```bash
+sudo apt install -y certbot
+sudo certbot certonly --standalone -d yourdomain.example.com
+```
+
+Set in `.env`:
+```ini
+SSL_CERTFILE=/etc/letsencrypt/live/yourdomain.example.com/fullchain.pem
+SSL_KEYFILE=/etc/letsencrypt/live/yourdomain.example.com/privkey.pem
+```
+
+Auto-renewal hook:
+```bash
+echo '#!/bin/sh\nsystemctl restart garden' | \
+  sudo tee /etc/letsencrypt/renewal-hooks/deploy/restart-garden.sh
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/restart-garden.sh
+```
+
+### 6 — Build the frontend
+
+```bash
+cd /opt/garden-dashboard/frontend
+npm install
+npm run build   # outputs to frontend/dist/
+```
+
+The backend serves only the JSON API; `frontend/dist/index.html` and assets can be opened directly as `file://` in a browser on the local network, or served by nginx/Caddy as a reverse proxy in front of the uvicorn HTTPS server.
+
+### 7 — Install the systemd service
+
+```bash
+sudo cp /opt/garden-dashboard/backend/deploy/garden.service \
+        /etc/systemd/system/garden.service
+
+sudo systemctl daemon-reload
+sudo systemctl enable garden
+sudo systemctl start garden
+sudo systemctl status garden
+```
+
+The service unit (`backend/deploy/garden.service`) runs uvicorn as the `garden` user with `CAP_NET_BIND_SERVICE` (to bind port 443 without root), `PrivateTmp=true`, and `NoNewPrivileges=true`. Logs go to the systemd journal (`journalctl -u garden -f`) and to the rotating file at `LOG_FILE`.
+
+### 8 — Verify
+
+```bash
+curl -k https://192.168.1.42/health
+# {"status":"ok"}
+```
+
+(`-k` for self-signed certs; use the trusted cert from step 4 in your browser.)
+
+### 9 — Updating
+
+`git pull` and `npm run build` run as `pi` (group write access covers both). Restarting the service always needs `sudo` — that hasn't changed.
+
+```bash
+cd /opt/garden-dashboard
+git pull
+cd backend && source .venv/bin/activate && pip install -r requirements.txt
+cd ../frontend && npm install && npm run build
+sudo systemctl restart garden
+```
+
+### Service management
+
+| Task | Command |
+|------|---------|
+| View live logs | `journalctl -u garden -f` |
+| Recent logs | `journalctl -u garden -n 100` |
+| Restart | `sudo systemctl restart garden` |
+| Stop | `sudo systemctl stop garden` |
+| Disable autostart | `sudo systemctl disable garden` |
+
+### Fernet key rotation
+
+Run when `FIELD_ENCRYPTION_KEY` may have been exposed, `.env` was accidentally committed, or as periodic security hygiene (e.g. every 90 days):
+
+```bash
+cd backend
+source .venv/bin/activate
+python rotate_keys.py
+```
+
+The script is safe to re-run if interrupted — the three-phase design guarantees the database is always decryptable:
+1. **Transition**: `.env` updated to `NEW,OLD` — app decrypts either key
+2. **Re-encrypt**: all `users.encrypted_api_key` rows atomically re-encrypted with `NEW`
+3. **Finalise**: `.env` updated to `NEW` only — `OLD` retired
+
+If the DB transaction fails (phase 2), `.env` stays in transition state (`NEW,OLD`) and the database is unchanged. Re-running the script is safe.
+
+If phase 3 (`.env` write) fails, the database is already correct — manually set `FIELD_ENCRYPTION_KEY=<new key>` in `.env` to complete (the new key is printed during the run).
+
+### Dependency updates
+
+Never run `pip install --upgrade` across all packages at once. Update one package at a time:
+```bash
+pip install --upgrade <package>
+pip freeze > requirements.txt  # update the pinned version
+pytest                          # verify nothing broke
+```
+
+---
+
+## 13. Known Limitations & Future Work
+
+### Current limitations
+
+**No HTTP rate limiting.** The account lockout (5 attempts, 15-minute lock) is the only brute-force mitigation for the login endpoint. There is no per-IP request rate limit, no fail2ban integration, and no protection against enumeration of the `/auth/register` endpoint.
+
+**JWT in `localStorage`.** The bearer token is stored in `localStorage` and is therefore accessible to JavaScript. The `default-src 'self'` CSP significantly reduces XSS risk, but `httpOnly` cookies with `SameSite=Strict` would eliminate the attack surface entirely.
+
+**In-process nonce store.** The replay protection nonce store (`RequestSigner._seen_nonces`) lives in memory and is lost on process restart. This is acceptable for the current single-worker, single-process deployment.
+
+**In-process weather cache.** `WeatherCache` is per-process. It does not survive restarts. With a single uvicorn worker this is fine, but it would not work in a multi-worker deployment.
+
+**SQLite only.** The design assumes a single writer (one uvicorn worker). SQLite's write locking would cause contention under concurrent writes. This is appropriate for a home Pi but not for multi-user scale-out.
+
+**No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
+
+**No frontend tests.** The React components have no automated tests. The API layer (`frontend/src/api/`) is not tested.
+
+**Sensor support is manual only.** The `MoistureSensor` ABC is in place but only `ManualSensor` is implemented. Integrating a hardware sensor (e.g. Xiaomi Mi Flora BLE) requires implementing the ABC and calling `set_sensor()` at startup.
+
+**OWM One Call 3.0 requires a paid subscription.** The free OWM tier does not include One Call 3.0. Users need a paid OWM subscription for weather features to work.
+
+### Potential future work
+
+- HTTP rate limiting middleware (e.g. `slowapi`) with Redis or an in-memory counter
+- Move JWT to `httpOnly`, `SameSite=Strict` cookies and add CSRF token validation
+- Sensor hardware integration (BLE polling loop, background task)
+- Frontend test suite (Vitest + React Testing Library)
+- GitHub Actions CI (run `pytest` on push/PR)
+- Alembic migrations for any future schema additions (rather than `create_all` for new tables)
+- Multi-user household support with shared beds (currently each user's beds are fully isolated)
+- Push notifications for high-priority recommendations (e.g. frost alert)
