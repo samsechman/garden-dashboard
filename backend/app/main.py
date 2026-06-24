@@ -4,11 +4,16 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from slowapi import Limiter  # noqa: F401 — re-exported for tests
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
 
 from .config import settings
 from .database import Base, SessionLocal, engine
 from . import models as _models  # noqa: F401 — registers all tables with Base
 from .logging_config import get_security_logger, setup_logging
+from .rate_limiting import limiter
 from .startup import check_production_https
 from .middleware.security_headers import SecurityHeadersMiddleware
 from .routers import auth as auth_router
@@ -47,6 +52,13 @@ app = FastAPI(
     redoc_url=None if settings.ENV == "production" else "/redoc",
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+
+# ── Middleware stack (outermost added last) ───────────────────────────────────
+# Registration order: first added = innermost. Execution order on requests:
+#   SecurityHeaders → CORS → SlowAPI → route handler
+# This ensures CORS headers are present on all responses including 429s.
+app.add_middleware(SlowAPIMiddleware)
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 # Locked to the origins listed in ALLOWED_ORIGINS. Wildcards are never used.
@@ -65,6 +77,22 @@ app.add_middleware(
 #     (FastAPI routes @app.exception_handler(Exception) to ServerErrorMiddleware
 #      which sits outside this middleware, bypassing header injection)
 app.add_middleware(SecurityHeadersMiddleware)
+
+
+# ── Rate limit handler ────────────────────────────────────────────────────────
+# sync (not async) so SlowAPIMiddleware can invoke it directly via sync_check_limits.
+@app.exception_handler(RateLimitExceeded)
+def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    _security_log.warning(
+        "Rate limit exceeded on %s %s",
+        request.method,
+        request.url.path,
+        extra={"event_type": "rate_limited", "client_ip": get_remote_address(request)},
+    )
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Too many requests. Please try again later."},
+    )
 
 
 # ── Validation error handler ─────────────────────────────────────────────────

@@ -9,6 +9,7 @@ from ..database import get_db
 from ..dependencies.auth import get_current_user
 from ..logging_config import get_security_logger
 from ..models.user import User
+from ..rate_limiting import rate_limit
 from ..schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -23,7 +24,8 @@ def _client_ip(request: Request) -> str:
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, db: Session = Depends(get_db)) -> User:
+@rate_limit("5/hour")
+def register(body: RegisterRequest, request: Request, db: Session = Depends(get_db)) -> User:
     existing = db.query(User).filter(User.username == body.username).first()
     if existing:
         raise HTTPException(
@@ -44,6 +46,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> User:
 
 
 @router.post("/login", response_model=TokenResponse)
+@rate_limit("10/minute")
 def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
     ip = _client_ip(request)
     now = datetime.now(timezone.utc)

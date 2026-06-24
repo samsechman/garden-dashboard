@@ -767,9 +767,13 @@ User=garden              # runs as unprivileged garden service account
 
 All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. No automated CI-based scanning (e.g. Dependabot) is configured yet.
 
+### HTTP rate limiting
+
+HTTP Rate limiting is applied per-IP via `slowapi`: global default of 120 requests/minute, tightened to 10/minute on `/auth/login` and 5/hour on `/auth/register`. No fail2ban integration.
+
+
 ### Known non-hardened areas
 
-- **No HTTP rate limiting** beyond the 5-attempt account lockout. There is no request-rate middleware or integration with fail2ban.
 - **JWT stored in `localStorage`** — accessible to JavaScript and therefore to any XSS. The CSP (`default-src 'self'`) provides mitigation, but `httpOnly` cookies would be more robust.
 - **Nonce store is in-process memory** — cleared on restart. In a multi-process deployment (not currently used — single worker), replay protection would be ineffective.
 
@@ -1117,7 +1121,7 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 
 ### Current limitations
 
-**No HTTP rate limiting.** The account lockout (5 attempts, 15-minute lock) is the only brute-force mitigation for the login endpoint. There is no per-IP request rate limit, no fail2ban integration, and no protection against enumeration of the `/auth/register` endpoint.
+**Limited brute-force mitigation.** Per-IP rate limiting via `slowapi` (10/minute on login, 5/hour on register, 120/minute global default) supplements the account lockout (5 attempts, 15-minute lock). No fail2ban integration.
 
 **JWT in `localStorage`.** The bearer token is stored in `localStorage` and is therefore accessible to JavaScript. The `default-src 'self'` CSP significantly reduces XSS risk, but `httpOnly` cookies with `SameSite=Strict` would eliminate the attack surface entirely.
 
@@ -1137,7 +1141,6 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 
 ### Potential future work
 
-- HTTP rate limiting middleware (e.g. `slowapi`) with Redis or an in-memory counter
 - Move JWT to `httpOnly`, `SameSite=Strict` cookies and add CSRF token validation
 - Sensor hardware integration (BLE polling loop, background task)
 - Frontend test suite (Vitest + React Testing Library)
