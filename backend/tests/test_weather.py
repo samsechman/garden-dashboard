@@ -73,18 +73,21 @@ client = TestClient(app, raise_server_exceptions=False)
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _register_and_login(username: str = "alice", password: str = "ValidPass1") -> str:
+def _register_and_login(username: str = "alice", password: str = "ValidPass1") -> dict:
     client.post("/auth/register", json={"username": username, "password": password})
     r = client.post("/auth/login", json={"username": username, "password": password})
-    return r.json()["access_token"]
+    return {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]}
 
 
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+def _auth(session: dict) -> dict:
+    return {
+        "cookies": {"access_token": session["access_token"], "csrf_token": session["csrf_token"]},
+        "headers": {"X-CSRF-Token": session["csrf_token"]},
+    }
 
 
 def _set_location(token: str, location: str) -> None:
-    client.patch("/settings", json={"location": location}, headers=_auth(token))
+    client.patch("/settings", json={"location": location}, **_auth(token))
 
 
 def _make_weather_response(
@@ -129,7 +132,7 @@ class TestWeatherAuth:
         assert r.status_code == 401
 
     def test_invalid_token_rejected(self):
-        r = client.get("/weather", headers=_auth("bad.token"))
+        r = client.get("/weather", **_auth({"access_token": "bad.token", "csrf_token": "x"}))
         assert r.status_code == 401
 
 
@@ -138,7 +141,7 @@ class TestWeatherAuth:
 class TestWeatherUnavailable:
     def test_no_location_returns_unavailable(self):
         token = _register_and_login("alice")
-        r = client.get("/weather", headers=_auth(token))
+        r = client.get("/weather", **_auth(token))
         assert r.status_code == 200
         body = r.json()
         assert body["available"] is False
@@ -148,7 +151,7 @@ class TestWeatherUnavailable:
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
         _set_location(token, "Westborough, MA")
-        r = client.get("/weather", headers=_auth(token))
+        r = client.get("/weather", **_auth(token))
         assert r.status_code == 200
         body = r.json()
         assert body["available"] is False
@@ -160,7 +163,7 @@ class TestWeatherUnavailable:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.side_effect = Exception("OWM connection error")
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.status_code == 200
         body = r.json()
         assert body["available"] is False
@@ -170,7 +173,7 @@ class TestWeatherUnavailable:
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
         _set_location(token, "Westborough, MA")
-        r = client.get("/weather", headers=_auth(token))
+        r = client.get("/weather", **_auth(token))
         body = r.json()
         # Zone 6a default → 36.0 °F threshold
         assert body["frost_threshold_f"] == 36.0
@@ -178,7 +181,7 @@ class TestWeatherUnavailable:
     def test_graceful_fallback_message_fields_present(self):
         """Response shape is consistent whether available or not."""
         token = _register_and_login("alice")
-        r = client.get("/weather", headers=_auth(token))
+        r = client.get("/weather", **_auth(token))
         body = r.json()
         assert "available" in body
         assert "reason" in body
@@ -198,7 +201,7 @@ class TestWeatherSuccess:
         mock_response = _make_weather_response()
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = mock_response
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.status_code == 200
         body = r.json()
         assert body["available"] is True
@@ -211,7 +214,7 @@ class TestWeatherSuccess:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(location_name="Westborough, US")
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.json()["location_name"] == "Westborough, US"
 
     def test_response_contains_current_conditions_fields(self, monkeypatch):
@@ -220,7 +223,7 @@ class TestWeatherSuccess:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         current = r.json()["current"]
         assert "temp_f" in current
         assert "feels_like_f" in current
@@ -234,7 +237,7 @@ class TestWeatherSuccess:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert len(r.json()["forecast"]) == 7
 
     def test_forecast_day_has_frost_risk_field(self, monkeypatch):
@@ -243,7 +246,7 @@ class TestWeatherSuccess:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         day = r.json()["forecast"][0]
         assert "frost_risk" in day
         assert isinstance(day["frost_risk"], bool)
@@ -259,7 +262,7 @@ class TestFrostAlert:
         # Zone 6a threshold = 36 °F; current = 36 → should alert
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=36.0, frost_alert=True)
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.json()["frost_alert"] is True
 
     def test_frost_alert_false_when_temps_well_above_threshold(self, monkeypatch):
@@ -268,7 +271,7 @@ class TestFrostAlert:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=72.0, frost_alert=False)
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.json()["frost_alert"] is False
 
     def test_frost_threshold_for_zone_6a_is_36(self, monkeypatch):
@@ -277,7 +280,7 @@ class TestFrostAlert:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(threshold=36.0)
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.json()["frost_threshold_f"] == 36.0
 
 
@@ -328,8 +331,8 @@ class TestWeatherCache:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            client.get("/weather", headers=_auth(token))
-            client.get("/weather", headers=_auth(token))
+            client.get("/weather", **_auth(token))
+            client.get("/weather", **_auth(token))
         assert mock_fetch.call_count == 1
 
     def test_cache_invalidation_causes_fresh_fetch(self, monkeypatch):
@@ -338,9 +341,9 @@ class TestWeatherCache:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            client.get("/weather", headers=_auth(token))
+            client.get("/weather", **_auth(token))
             get_weather_cache().invalidate_all()
-            client.get("/weather", headers=_auth(token))
+            client.get("/weather", **_auth(token))
         assert mock_fetch.call_count == 2
 
     def test_different_users_have_separate_cache_entries(self, monkeypatch):
@@ -351,8 +354,8 @@ class TestWeatherCache:
         _set_location(token_b, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            client.get("/weather", headers=_auth(token_a))
-            client.get("/weather", headers=_auth(token_b))
+            client.get("/weather", **_auth(token_a))
+            client.get("/weather", **_auth(token_b))
         assert mock_fetch.call_count == 2
 
 
@@ -365,7 +368,7 @@ class TestKeyResolution:
         _set_location(token, "Westborough, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            r = client.get("/weather", headers=_auth(token))
+            r = client.get("/weather", **_auth(token))
         assert r.json()["available"] is True
         # The server key was used (we just verify the call succeeded)
         mock_fetch.assert_called_once()
@@ -376,11 +379,11 @@ class TestKeyResolution:
         token = _register_and_login("alice")
         _set_location(token, "Westborough, MA")
         # Store a personal API key
-        client.patch("/settings", json={"api_key": "user-personal-key"}, headers=_auth(token))
+        client.patch("/settings", json={"api_key": "user-personal-key"}, **_auth(token))
 
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
-            client.get("/weather", headers=_auth(token))
+            client.get("/weather", **_auth(token))
 
         call_args = mock_fetch.call_args
         used_key = call_args[0][0]  # first positional arg is api_key
@@ -391,7 +394,7 @@ class TestKeyResolution:
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
         _set_location(token, "Westborough, MA")
-        r = client.get("/weather", headers=_auth(token))
+        r = client.get("/weather", **_auth(token))
         assert r.json()["reason"] == "no_key"
 
 
@@ -400,42 +403,42 @@ class TestKeyResolution:
 class TestSettingsLocation:
     def test_location_null_by_default(self):
         token = _register_and_login("alice")
-        r = client.get("/settings", headers=_auth(token))
+        r = client.get("/settings", **_auth(token))
         assert r.json()["location"] is None
 
     def test_set_location(self):
         token = _register_and_login("alice")
-        r = client.patch("/settings", json={"location": "Westborough, MA"}, headers=_auth(token))
+        r = client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
         assert r.status_code == 200
         assert r.json()["location"] == "Westborough, MA"
 
     def test_location_persists(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, headers=_auth(token))
-        r = client.get("/settings", headers=_auth(token))
+        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        r = client.get("/settings", **_auth(token))
         assert r.json()["location"] == "Westborough, MA"
 
     def test_clear_location_with_empty_string(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, headers=_auth(token))
-        r = client.patch("/settings", json={"location": ""}, headers=_auth(token))
+        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        r = client.patch("/settings", json={"location": ""}, **_auth(token))
         assert r.json()["location"] is None
 
     def test_location_too_long_rejected(self):
         token = _register_and_login("alice")
-        r = client.patch("/settings", json={"location": "x" * 201}, headers=_auth(token))
+        r = client.patch("/settings", json={"location": "x" * 201}, **_auth(token))
         assert r.status_code == 422
 
     def test_null_location_field_leaves_location_unchanged(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, headers=_auth(token))
+        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
         # Patch only zone — location should be untouched
-        r = client.patch("/settings", json={"zone": "6b"}, headers=_auth(token))
+        r = client.patch("/settings", json={"zone": "6b"}, **_auth(token))
         assert r.json()["location"] == "Westborough, MA"
 
     def test_location_isolated_between_users(self):
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
-        client.patch("/settings", json={"location": "Westborough, MA"}, headers=_auth(token_a))
-        r_b = client.get("/settings", headers=_auth(token_b))
+        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token_a))
+        r_b = client.get("/settings", **_auth(token_b))
         assert r_b.json()["location"] is None

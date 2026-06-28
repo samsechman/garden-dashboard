@@ -15,6 +15,7 @@ from . import models as _models  # noqa: F401 — registers all tables with Base
 from .logging_config import get_security_logger, setup_logging
 from .rate_limiting import limiter
 from .startup import check_production_https
+from .middleware.csrf import CSRFMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
 from .routers import auth as auth_router
 from .routers import garden as garden_router
@@ -56,8 +57,10 @@ app.state.limiter = limiter
 
 # ── Middleware stack (outermost added last) ───────────────────────────────────
 # Registration order: first added = innermost. Execution order on requests:
-#   SecurityHeaders → CORS → SlowAPI → route handler
-# This ensures CORS headers are present on all responses including 429s.
+#   SecurityHeaders → CORS → SlowAPI → CSRF → route handler
+# CSRF is innermost so its 403 responses pass through CORS and SecurityHeaders
+# on the way out, receiving the correct cross-origin and security headers.
+app.add_middleware(CSRFMiddleware)
 app.add_middleware(SlowAPIMiddleware)
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
@@ -67,7 +70,7 @@ app.add_middleware(
     allow_origins=settings.allowed_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
 )
 
 # ── Security headers + global error handler ───────────────────────────────────

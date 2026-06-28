@@ -87,7 +87,10 @@ _NO_WEATHER = WeatherResponse(available=False, reason="no_key")
 def _register_and_login(username: str = "gardener") -> dict:
     client.post("/auth/register", json={"username": username, "password": _PASSWORD})
     r = client.post("/auth/login", json={"username": username, "password": _PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {
+        "cookies": {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]},
+        "headers": {"X-CSRF-Token": r.cookies["csrf_token"]},
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -430,12 +433,12 @@ class TestGenerateRecommendations:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _get_plant_id(headers: dict, name: str) -> int:
-    r = client.get("/plants", headers=headers)
+    r = client.get("/plants", **headers)
     return next(p["id"] for p in r.json() if p["name"] == name)
 
 
 def _create_bed(headers: dict, name: str = "Test Bed") -> int:
-    r = client.post("/beds", json={"name": name}, headers=headers)
+    r = client.post("/beds", json={"name": name}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -449,7 +452,7 @@ def _add_placement(headers: dict, bed_id: int, plant_id: int) -> int:
             "grid_col": 0,
             "planted_date": "2026-01-01",
         },
-        headers=headers,
+        **headers,
     )
     assert r.status_code == 201
     return r.json()["id"]
@@ -463,7 +466,7 @@ def _post_moisture(headers: dict, bed_id: int, pct: float):
             "source": "manual",
             "read_at": datetime.now(timezone.utc).isoformat(),
         },
-        headers=headers,
+        **headers,
     )
     assert r.status_code == 201
 
@@ -496,7 +499,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
         assert r.status_code == 200
         body = r.json()
         assert body["beds"] == []
@@ -514,7 +517,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         assert r.status_code == 200
         body = r.json()
@@ -538,7 +541,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -562,7 +565,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -607,7 +610,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=rain_forecast,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -653,7 +656,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=frost_forecast,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -691,7 +694,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=frost_forecast,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -709,7 +712,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -728,7 +731,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -747,7 +750,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -765,7 +768,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -785,7 +788,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -807,7 +810,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -827,7 +830,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=headers)
+            r = client.get("/recommendations", **headers)
 
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         kinds = {rec["kind"] for rec in recs}
@@ -848,7 +851,7 @@ class TestRecommendationsEndpoint:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=h_b)
+            r = client.get("/recommendations", **h_b)
 
         assert r.json()["beds"] == []
 

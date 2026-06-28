@@ -61,14 +61,17 @@ _TODAY = date.today().isoformat()
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _register_and_login(username: str, password: str = "ValidPass1") -> str:
+def _register_and_login(username: str, password: str = "ValidPass1") -> dict:
     client.post("/auth/register", json={"username": username, "password": password})
     r = client.post("/auth/login", json={"username": username, "password": password})
-    return r.json()["access_token"]
+    return {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]}
 
 
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+def _auth(session: dict) -> dict:
+    return {
+        "cookies": {"access_token": session["access_token"], "csrf_token": session["csrf_token"]},
+        "headers": {"X-CSRF-Token": session["csrf_token"]},
+    }
 
 
 def _seed_plant_id() -> int:
@@ -84,7 +87,7 @@ def _create_bed(token: str, name: str = "Bed A", notes: str | None = None) -> di
     payload: dict = {"name": name}
     if notes is not None:
         payload["notes"] = notes
-    r = client.post("/beds", json=payload, headers=_auth(token))
+    r = client.post("/beds", json=payload, **_auth(token))
     return r
 
 
@@ -104,7 +107,7 @@ def _create_placement(
             "grid_col": col,
             "planted_date": planted_date or _TODAY,
         },
-        headers=_auth(token),
+        **_auth(token),
     )
 
 
@@ -138,41 +141,42 @@ class TestCreateBed:
 
     def test_name_whitespace_stripped(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": "  Bed A  "}, headers=_auth(token))
+        r = client.post("/beds", json={"name": "  Bed A  "}, **_auth(token))
         assert r.status_code == 201
         assert r.json()["name"] == "Bed A"
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.post("/beds", json={"name": "Bed A"})
         assert r.status_code == 401
 
     def test_invalid_token_rejected(self):
-        r = client.post("/beds", json={"name": "Bed A"}, headers=_auth("bad.token"))
+        r = client.post("/beds", json={"name": "Bed A"}, **_auth({"access_token": "bad.token", "csrf_token": "x"}))
         assert r.status_code == 401
 
     def test_name_too_long_returns_422(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": "x" * 201}, headers=_auth(token))
+        r = client.post("/beds", json={"name": "x" * 201}, **_auth(token))
         assert r.status_code == 422
 
     def test_name_blank_after_strip_returns_422(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": "   "}, headers=_auth(token))
+        r = client.post("/beds", json={"name": "   "}, **_auth(token))
         assert r.status_code == 422
 
     def test_name_missing_returns_422(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={}, headers=_auth(token))
+        r = client.post("/beds", json={}, **_auth(token))
         assert r.status_code == 422
 
     def test_notes_too_long_returns_422(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": "B", "notes": "x" * 2001}, headers=_auth(token))
+        r = client.post("/beds", json={"name": "B", "notes": "x" * 2001}, **_auth(token))
         assert r.status_code == 422
 
     def test_validation_error_body_is_generic(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": ""}, headers=_auth(token))
+        r = client.post("/beds", json={"name": ""}, **_auth(token))
         assert r.json()["detail"] == "Invalid request data."
 
 
@@ -181,7 +185,7 @@ class TestCreateBed:
 class TestListBeds:
     def test_empty_list_for_new_user(self):
         token = _register_and_login("alice")
-        r = client.get("/beds", headers=_auth(token))
+        r = client.get("/beds", **_auth(token))
         assert r.status_code == 200
         assert r.json() == []
 
@@ -189,7 +193,7 @@ class TestListBeds:
         token = _register_and_login("alice")
         _create_bed(token, "Bed 1")
         _create_bed(token, "Bed 2")
-        r = client.get("/beds", headers=_auth(token))
+        r = client.get("/beds", **_auth(token))
         assert r.status_code == 200
         assert len(r.json()) == 2
 
@@ -199,8 +203,8 @@ class TestListBeds:
         _create_bed(token_a, "Alice's Bed")
         _create_bed(token_b, "Bob's Bed")
 
-        r_a = client.get("/beds", headers=_auth(token_a))
-        r_b = client.get("/beds", headers=_auth(token_b))
+        r_a = client.get("/beds", **_auth(token_a))
+        r_b = client.get("/beds", **_auth(token_b))
 
         assert len(r_a.json()) == 1
         assert r_a.json()[0]["name"] == "Alice's Bed"
@@ -218,21 +222,21 @@ class TestUpdateBed:
     def test_update_name(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token, "Old Name").json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={"name": "New Name"}, headers=_auth(token))
+        r = client.put(f"/beds/{bed_id}", json={"name": "New Name"}, **_auth(token))
         assert r.status_code == 200
         assert r.json()["name"] == "New Name"
 
     def test_update_notes(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={"notes": "Updated notes"}, headers=_auth(token))
+        r = client.put(f"/beds/{bed_id}", json={"notes": "Updated notes"}, **_auth(token))
         assert r.status_code == 200
         assert r.json()["notes"] == "Updated notes"
 
     def test_empty_body_leaves_bed_unchanged(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token, "Original").json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={}, headers=_auth(token))
+        r = client.put(f"/beds/{bed_id}", json={}, **_auth(token))
         assert r.status_code == 200
         assert r.json()["name"] == "Original"
 
@@ -240,28 +244,29 @@ class TestUpdateBed:
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
         bed_id = _create_bed(token_a).json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={"name": "Hijacked"}, headers=_auth(token_b))
+        r = client.put(f"/beds/{bed_id}", json={"name": "Hijacked"}, **_auth(token_b))
         assert r.status_code == 404
 
     def test_unknown_bed_returns_404(self):
         token = _register_and_login("alice")
-        r = client.put("/beds/99999", json={"name": "X"}, headers=_auth(token))
+        r = client.put("/beds/99999", json={"name": "X"}, **_auth(token))
         assert r.status_code == 404
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.put("/beds/1", json={"name": "X"})
         assert r.status_code == 401
 
     def test_name_too_long_returns_422(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={"name": "x" * 201}, headers=_auth(token))
+        r = client.put(f"/beds/{bed_id}", json={"name": "x" * 201}, **_auth(token))
         assert r.status_code == 422
 
     def test_name_blank_after_strip_returns_422(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        r = client.put(f"/beds/{bed_id}", json={"name": "   "}, headers=_auth(token))
+        r = client.put(f"/beds/{bed_id}", json={"name": "   "}, **_auth(token))
         assert r.status_code == 422
 
 
@@ -271,29 +276,30 @@ class TestDeleteBed:
     def test_delete_returns_204(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        r = client.delete(f"/beds/{bed_id}", headers=_auth(token))
+        r = client.delete(f"/beds/{bed_id}", **_auth(token))
         assert r.status_code == 204
 
     def test_deleted_bed_not_in_list(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        client.delete(f"/beds/{bed_id}", headers=_auth(token))
-        r = client.get("/beds", headers=_auth(token))
+        client.delete(f"/beds/{bed_id}", **_auth(token))
+        r = client.get("/beds", **_auth(token))
         assert r.json() == []
 
     def test_cannot_delete_other_users_bed(self):
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
         bed_id = _create_bed(token_a).json()["id"]
-        r = client.delete(f"/beds/{bed_id}", headers=_auth(token_b))
+        r = client.delete(f"/beds/{bed_id}", **_auth(token_b))
         assert r.status_code == 404
 
     def test_unknown_bed_returns_404(self):
         token = _register_and_login("alice")
-        r = client.delete("/beds/99999", headers=_auth(token))
+        r = client.delete("/beds/99999", **_auth(token))
         assert r.status_code == 404
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.delete("/beds/1")
         assert r.status_code == 401
 
@@ -303,10 +309,10 @@ class TestDeleteBed:
         bed_id = _create_bed(token).json()["id"]
         _create_placement(token, bed_id, plant_id)
 
-        client.delete(f"/beds/{bed_id}", headers=_auth(token))
+        client.delete(f"/beds/{bed_id}", **_auth(token))
 
         # Bed is gone; creating another bed and listing shows no placements
-        r_beds = client.get("/beds", headers=_auth(token))
+        r_beds = client.get("/beds", **_auth(token))
         assert r_beds.json() == []
 
 
@@ -355,12 +361,13 @@ class TestCreatePlacement:
             f"/beds/{bed_id}/placements",
             json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0,
                   "planted_date": _TODAY, "notes": "Watch for aphids"},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 201
         assert r.json()["notes"] == "Watch for aphids"
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.post("/beds/1/placements", json={})
         assert r.status_code == 401
 
@@ -408,7 +415,7 @@ class TestCreatePlacement:
         r = client.post(
             f"/beds/{bed_id}/placements",
             json={"plant_id": plant_id, "grid_row": -1, "grid_col": 0, "planted_date": _TODAY},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 422
 
@@ -419,7 +426,7 @@ class TestCreatePlacement:
         r = client.post(
             f"/beds/{bed_id}/placements",
             json={"plant_id": plant_id, "grid_row": 0, "grid_col": 1000, "planted_date": _TODAY},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 422
 
@@ -430,7 +437,7 @@ class TestCreatePlacement:
         r = client.post(
             f"/beds/{bed_id}/placements",
             json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 422
 
@@ -442,7 +449,7 @@ class TestCreatePlacement:
             f"/beds/{bed_id}/placements",
             json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0,
                   "planted_date": _TODAY, "notes": "x" * 2001},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 422
 
@@ -453,7 +460,7 @@ class TestListPlacements:
     def test_empty_list_for_new_bed(self):
         token = _register_and_login("alice")
         bed_id = _create_bed(token).json()["id"]
-        r = client.get(f"/beds/{bed_id}/placements", headers=_auth(token))
+        r = client.get(f"/beds/{bed_id}/placements", **_auth(token))
         assert r.status_code == 200
         assert r.json() == []
 
@@ -463,7 +470,7 @@ class TestListPlacements:
         bed_id = _create_bed(token).json()["id"]
         _create_placement(token, bed_id, plant_id, row=0, col=0)
         _create_placement(token, bed_id, plant_id, row=1, col=1)
-        r = client.get(f"/beds/{bed_id}/placements", headers=_auth(token))
+        r = client.get(f"/beds/{bed_id}/placements", **_auth(token))
         assert r.status_code == 200
         assert len(r.json()) == 2
 
@@ -475,12 +482,12 @@ class TestListPlacements:
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
         bed_id = _create_bed(token_a).json()["id"]
-        r = client.get(f"/beds/{bed_id}/placements", headers=_auth(token_b))
+        r = client.get(f"/beds/{bed_id}/placements", **_auth(token_b))
         assert r.status_code == 404
 
     def test_unknown_bed_returns_404(self):
         token = _register_and_login("alice")
-        r = client.get("/beds/99999/placements", headers=_auth(token))
+        r = client.get("/beds/99999/placements", **_auth(token))
         assert r.status_code == 404
 
     def test_placements_do_not_leak_across_beds(self):
@@ -490,7 +497,7 @@ class TestListPlacements:
         bed2 = _create_bed(token, "Bed 2").json()["id"]
         _create_placement(token, bed1, plant_id, row=0, col=0)
 
-        r = client.get(f"/beds/{bed2}/placements", headers=_auth(token))
+        r = client.get(f"/beds/{bed2}/placements", **_auth(token))
         assert r.json() == []
 
 
@@ -509,7 +516,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"grid_row": 3, "grid_col": 4},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 200
         assert r.json()["grid_row"] == 3
@@ -520,15 +527,15 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"notes": "Mulched heavily"},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 200
         assert r.json()["notes"] == "Mulched heavily"
 
     def test_empty_body_leaves_placement_unchanged(self):
         token, bed_id, pid, _ = self._setup()
-        original = client.get(f"/beds/{bed_id}/placements", headers=_auth(token)).json()[0]
-        r = client.put(f"/beds/{bed_id}/placements/{pid}", json={}, headers=_auth(token))
+        original = client.get(f"/beds/{bed_id}/placements", **_auth(token)).json()[0]
+        r = client.put(f"/beds/{bed_id}/placements/{pid}", json={}, **_auth(token))
         assert r.status_code == 200
         assert r.json()["grid_row"] == original["grid_row"]
         assert r.json()["grid_col"] == original["grid_col"]
@@ -539,7 +546,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"grid_row": 5, "grid_col": 5},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 409
 
@@ -548,7 +555,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"plant_id": 99999},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 404
 
@@ -561,7 +568,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"grid_row": 9},
-            headers=_auth(token_b),
+            **_auth(token_b),
         )
         assert r.status_code == 404
 
@@ -570,7 +577,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/99999",
             json={"grid_row": 1},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 404
 
@@ -584,11 +591,12 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed2}/placements/{pid}",
             json={"grid_row": 1},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 404
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.put("/beds/1/placements/1", json={})
         assert r.status_code == 401
 
@@ -597,7 +605,7 @@ class TestUpdatePlacement:
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
             json={"grid_row": -1},
-            headers=_auth(token),
+            **_auth(token),
         )
         assert r.status_code == 422
 
@@ -614,13 +622,13 @@ class TestDeletePlacement:
 
     def test_delete_returns_204(self):
         token, bed_id, pid = self._setup()
-        r = client.delete(f"/beds/{bed_id}/placements/{pid}", headers=_auth(token))
+        r = client.delete(f"/beds/{bed_id}/placements/{pid}", **_auth(token))
         assert r.status_code == 204
 
     def test_deleted_placement_not_in_list(self):
         token, bed_id, pid = self._setup()
-        client.delete(f"/beds/{bed_id}/placements/{pid}", headers=_auth(token))
-        r = client.get(f"/beds/{bed_id}/placements", headers=_auth(token))
+        client.delete(f"/beds/{bed_id}/placements/{pid}", **_auth(token))
+        r = client.get(f"/beds/{bed_id}/placements", **_auth(token))
         assert r.json() == []
 
     def test_cannot_delete_other_users_placement(self):
@@ -629,12 +637,12 @@ class TestDeletePlacement:
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token_a).json()["id"]
         pid = _create_placement(token_a, bed_id, plant_id).json()["id"]
-        r = client.delete(f"/beds/{bed_id}/placements/{pid}", headers=_auth(token_b))
+        r = client.delete(f"/beds/{bed_id}/placements/{pid}", **_auth(token_b))
         assert r.status_code == 404
 
     def test_unknown_placement_returns_404(self):
         token, bed_id, _ = self._setup()
-        r = client.delete(f"/beds/{bed_id}/placements/99999", headers=_auth(token))
+        r = client.delete(f"/beds/{bed_id}/placements/99999", **_auth(token))
         assert r.status_code == 404
 
     def test_placement_from_different_bed_returns_404(self):
@@ -643,17 +651,18 @@ class TestDeletePlacement:
         bed1 = _create_bed(token, "Bed 1").json()["id"]
         bed2 = _create_bed(token, "Bed 2").json()["id"]
         pid = _create_placement(token, bed1, plant_id).json()["id"]
-        r = client.delete(f"/beds/{bed2}/placements/{pid}", headers=_auth(token))
+        r = client.delete(f"/beds/{bed2}/placements/{pid}", **_auth(token))
         assert r.status_code == 404
 
     def test_requires_auth(self):
+        client.cookies.clear()
         r = client.delete("/beds/1/placements/1")
         assert r.status_code == 401
 
     def test_delete_position_frees_it_for_reuse(self):
         token, bed_id, pid = self._setup()
         plant_id = _seed_plant_id()
-        client.delete(f"/beds/{bed_id}/placements/{pid}", headers=_auth(token))
+        client.delete(f"/beds/{bed_id}/placements/{pid}", **_auth(token))
         # Re-create at same position — should succeed
         r = _create_placement(token, bed_id, plant_id, row=0, col=0)
         assert r.status_code == 201

@@ -1,16 +1,18 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from ..auth.hashing import dummy_verify, hash_password, verify_password
 from ..auth.jwt_utils import create_access_token
+from ..config import settings
 from ..database import get_db
 from ..dependencies.auth import get_current_user
 from ..logging_config import get_security_logger
 from ..models.user import User
 from ..rate_limiting import rate_limit
-from ..schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from ..schemas.auth import LoginRequest, RegisterRequest, UserResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _log = get_security_logger()
@@ -45,9 +47,9 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(get_
     return user
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=UserResponse)
 @rate_limit("10/minute")
-def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
+def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> User:
     ip = _client_ip(request)
     now = datetime.now(timezone.utc)
 
@@ -119,7 +121,31 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -
         ip,
         extra={"event_type": "login_success", "client_ip": ip},
     )
-    return TokenResponse(access_token=create_access_token(user.id))
+
+    jwt_token = create_access_token(user.id)
+    csrf_token = secrets.token_urlsafe(32)
+    cookie_kwargs = dict(
+        samesite="strict",
+        secure=(settings.ENV == "production"),
+        max_age=settings.JWT_EXPIRY_MINUTES * 60,
+        path="/",
+    )
+    response.set_cookie(key="access_token", value=jwt_token, httponly=True, **cookie_kwargs)
+    response.set_cookie(key="csrf_token", value=csrf_token, httponly=False, **cookie_kwargs)
+
+    return user
+
+
+@router.post("/logout")
+def logout(response: Response) -> dict:
+    cookie_kwargs = dict(
+        path="/",
+        samesite="strict",
+        secure=(settings.ENV == "production"),
+    )
+    response.delete_cookie("access_token", **cookie_kwargs)
+    response.delete_cookie("csrf_token", **cookie_kwargs)
+    return {"detail": "Logged out."}
 
 
 @router.get("/me", response_model=UserResponse)

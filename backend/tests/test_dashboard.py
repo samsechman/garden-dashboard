@@ -66,17 +66,20 @@ _PASSWORD = "DashPass1!"
 def _register_and_login(username: str = "gardener") -> dict:
     client.post("/auth/register", json={"username": username, "password": _PASSWORD})
     r = client.post("/auth/login", json={"username": username, "password": _PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {
+        "cookies": {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]},
+        "headers": {"X-CSRF-Token": r.cookies["csrf_token"]},
+    }
 
 
 def _create_bed(headers: dict, name: str = "Bed 1") -> int:
-    r = client.post("/beds", json={"name": name}, headers=headers)
+    r = client.post("/beds", json={"name": name}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
 
 def _plant_id(headers: dict, name: str) -> int:
-    r = client.get("/plants", headers=headers)
+    r = client.get("/plants", **headers)
     return next(p["id"] for p in r.json() if p["name"] == name)
 
 
@@ -84,7 +87,7 @@ def _add_placement(headers: dict, bed_id: int, plant_id: int, row: int = 0, col:
     r = client.post(
         f"/beds/{bed_id}/placements",
         json={"plant_id": plant_id, "grid_row": row, "grid_col": col, "planted_date": "2026-05-01"},
-        headers=headers,
+        **headers,
     )
     assert r.status_code == 201
     return r.json()["id"]
@@ -94,7 +97,7 @@ def _post_moisture(headers: dict, bed_id: int, pct: float) -> None:
     r = client.post(
         f"/beds/{bed_id}/moisture",
         json={"moisture_pct": pct},
-        headers=headers,
+        **headers,
     )
     assert r.status_code == 201
 
@@ -105,7 +108,7 @@ def _dashboard(headers: dict):
         new_callable=AsyncMock,
         return_value=_NO_WEATHER,
     ):
-        return client.get("/dashboard", headers=headers)
+        return client.get("/dashboard", **headers)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -118,7 +121,7 @@ class TestDashboardAuth:
         assert r.status_code == 401
 
     def test_invalid_token_rejected(self):
-        r = client.get("/dashboard", headers={"Authorization": "Bearer bogus"})
+        r = client.get("/dashboard", cookies={"access_token": "bogus"})
         assert r.status_code == 401
 
 
@@ -299,7 +302,7 @@ class TestDashboardRecommendations:
         client.post(
             f"/beds/{bed_id}/placements/{placement_id}/fertilizer-logs",
             json={"applied_date": datetime.now().strftime("%Y-%m-%d"), "product_name": "Test"},
-            headers=headers,
+            **headers,
         )
 
         r = _dashboard(headers)

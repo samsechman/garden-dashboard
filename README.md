@@ -781,6 +781,9 @@ HTTP Rate limiting is applied per-IP via `slowapi`: global default of 120 reques
 
 ## 10. Testing
 
+**Frontend testing Conventions**
+Vitest + React Testing Library, configured in `vite.config.ts` under the `test` key. No global test APIs - import `describe`/`it`/`expect`/`vi` explicity from `vitest`. For components that call and API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file. Components that fetch on mount (e.g. `MoistureWidget`) need a different approach - not yet established; decide before testing the first such component, rather than letting each prompt improvise its own parrter. 
+
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
 **Total collected**: **474 tests** across 14 test files.

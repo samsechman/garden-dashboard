@@ -4,10 +4,11 @@ Tests for Step 3 — Auth System.
 Covers:
 - User registration (success, duplicate username, invalid inputs)
 - Login (success, wrong password, non-existent user)
+- Logout (clears cookies, session ends)
 - Account lockout (5 failures → lock, lock blocks correct password, counter resets)
 - Lockout-before-password-check invariant (counter must not increment while locked)
 - Lockout expiry (past locked_until clears on next login attempt)
-- Protected routes (valid token, missing token, invalid token, expired token)
+- Protected routes (valid cookie, missing cookie, invalid cookie, expired cookie)
 """
 from datetime import datetime, timedelta, timezone
 
@@ -67,10 +68,10 @@ def _login(username: str = "alice", password: str = "ValidPass1") -> dict:
     return r
 
 
-def _token(username: str = "alice", password: str = "ValidPass1") -> str:
+def _token(username: str = "alice", password: str = "ValidPass1") -> None:
+    """Register, login, and store session cookies in the module-level client."""
     _register(username, password)
-    r = _login(username, password)
-    return r.json()["access_token"]
+    _login(username, password)
 
 
 def _db_user(username: str = "alice") -> User:
@@ -150,12 +151,30 @@ class TestLogin:
         r = _login()
         assert r.status_code == 200
 
-    def test_correct_credentials_returns_bearer_token(self):
+    def test_correct_credentials_sets_httponly_access_token_cookie(self):
+        _register()
+        r = _login()
+        assert "access_token" in r.cookies
+        # httpOnly cookies are not accessible via JS; verify the Set-Cookie header
+        set_cookie = r.headers.get("set-cookie", "")
+        assert "HttpOnly" in set_cookie
+
+    def test_correct_credentials_sets_csrf_token_cookie(self):
+        _register()
+        r = _login()
+        assert "csrf_token" in r.cookies
+
+    def test_correct_credentials_returns_user_response(self):
         _register()
         r = _login()
         data = r.json()
-        assert "access_token" in data
-        assert data["token_type"] == "bearer"
+        assert data["username"] == "alice"
+        assert "id" in data
+        assert "zone" in data
+        assert "created_at" in data
+        # access_token must NOT appear in the body
+        assert "access_token" not in data
+        assert "token_type" not in data
 
     def test_wrong_password_returns_401(self):
         _register()
@@ -175,6 +194,36 @@ class TestLogin:
     def test_error_message_is_generic(self):
         r = _login(username="nobody")
         assert r.json()["detail"] == "Invalid credentials."
+
+
+# ── Logout ────────────────────────────────────────────────────────────────────
+
+class TestLogout:
+    def test_logout_returns_200_without_auth(self):
+        # logout requires no session — unauthenticated callers can always clear cookies
+        r = client.post("/auth/logout")
+        assert r.status_code == 200
+
+    def test_logout_returns_correct_body(self):
+        r = client.post("/auth/logout")
+        assert r.json() == {"detail": "Logged out."}
+
+    def test_logout_clears_access_token_cookie(self):
+        _register()
+        _login()
+        r = client.post("/auth/logout")
+        # Server instructs browser to clear the cookie (Max-Age=0 or expires in past)
+        set_cookie_headers = r.headers.get_list("set-cookie") if hasattr(r.headers, "get_list") else [r.headers.get("set-cookie", "")]
+        # The cookie jar on the client should be cleared after delete_cookie
+        assert client.cookies.get("access_token") in (None, "")
+
+    def test_logout_ends_session(self):
+        _register()
+        _login()
+        client.post("/auth/logout")
+        # After logout the protected endpoint must return 401
+        r = client.get("/auth/me")
+        assert r.status_code == 401
 
 
 # ── Lockout ───────────────────────────────────────────────────────────────────
@@ -272,34 +321,37 @@ class TestLockout:
 # ── Protected routes ──────────────────────────────────────────────────────────
 
 class TestProtectedRoutes:
-    def test_valid_token_returns_200(self):
-        token = _token()
-        r = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    def test_valid_cookie_returns_200(self):
+        _token()  # registers, logs in — stores cookies in client.cookies
+        r = client.get("/auth/me")
         assert r.status_code == 200
 
     def test_me_returns_correct_username(self):
-        token = _token()
-        r = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+        _token()
+        r = client.get("/auth/me")
         assert r.json()["username"] == "alice"
 
-    def test_missing_token_returns_401(self):
-        r = client.get("/auth/me")
+    def test_missing_cookie_returns_401(self):
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me")
         assert r.status_code == 401
 
-    def test_invalid_token_returns_401(self):
-        r = client.get("/auth/me", headers={"Authorization": "Bearer not.a.real.token"})
+    def test_invalid_cookie_returns_401(self):
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me", cookies={"access_token": "not.a.real.token"})
         assert r.status_code == 401
 
     def test_wrong_signature_returns_401(self):
-        token = _token()
+        _token()
+        token = client.cookies.get("access_token")
         tampered = token[:-4] + "xxxx"
-        r = client.get("/auth/me", headers={"Authorization": f"Bearer {tampered}"})
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me", cookies={"access_token": tampered})
         assert r.status_code == 401
 
-    def test_expired_token_returns_401(self):
+    def test_expired_cookie_returns_401(self):
         import os
         _register()
-        # Build an already-expired token manually
         expired_payload = {
             "sub": "1",
             "exp": datetime.now(timezone.utc) - timedelta(minutes=1),
@@ -311,10 +363,12 @@ class TestProtectedRoutes:
             os.environ["JWT_SECRET_KEY"],
             algorithm=os.environ.get("JWT_ALGORITHM", "HS256"),
         )
-        r = client.get("/auth/me", headers={"Authorization": f"Bearer {expired_token}"})
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me", cookies={"access_token": expired_token})
         assert r.status_code == 401
 
     def test_error_response_is_generic(self):
-        r = client.get("/auth/me", headers={"Authorization": "Bearer bad.token.here"})
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me", cookies={"access_token": "bad.token.here"})
         assert "traceback" not in r.text.lower()
         assert "jose" not in r.text.lower()

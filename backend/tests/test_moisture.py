@@ -62,18 +62,21 @@ client = TestClient(app, raise_server_exceptions=False)
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _register_and_login(username: str, password: str = "ValidPass1") -> str:
+def _register_and_login(username: str, password: str = "ValidPass1") -> dict:
     client.post("/auth/register", json={"username": username, "password": password})
     r = client.post("/auth/login", json={"username": username, "password": password})
-    return r.json()["access_token"]
+    return {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]}
 
 
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+def _auth(session: dict) -> dict:
+    return {
+        "cookies": {"access_token": session["access_token"], "csrf_token": session["csrf_token"]},
+        "headers": {"X-CSRF-Token": session["csrf_token"]},
+    }
 
 
 def _make_bed(token: str, name: str = "Test Bed") -> int:
-    r = client.post("/beds", json={"name": name}, headers=_auth(token))
+    r = client.post("/beds", json={"name": name}, **_auth(token))
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -82,7 +85,7 @@ def _submit(token: str, bed_id: int, pct: float, read_at: str | None = None) -> 
     body: dict = {"moisture_pct": pct}
     if read_at is not None:
         body["read_at"] = read_at
-    r = client.post(f"/beds/{bed_id}/moisture", json=body, headers=_auth(token))
+    r = client.post(f"/beds/{bed_id}/moisture", json=body, **_auth(token))
     return r
 
 
@@ -148,13 +151,14 @@ def test_submit_invalid_pct_above_100():
 def test_submit_unauthenticated():
     tok = _register_and_login("moist_user7")
     bed_id = _make_bed(tok)
+    client.cookies.clear()
     r = client.post(f"/beds/{bed_id}/moisture", json={"moisture_pct": 50.0})
     assert r.status_code == 401
 
 
 def test_submit_wrong_bed():
     tok = _register_and_login("moist_user8")
-    r = client.post("/beds/99999/moisture", json={"moisture_pct": 50.0}, headers=_auth(tok))
+    r = client.post("/beds/99999/moisture", json={"moisture_pct": 50.0}, **_auth(tok))
     assert r.status_code == 404
 
 
@@ -163,7 +167,7 @@ def test_submit_wrong_bed():
 def test_list_readings_empty():
     tok = _register_and_login("moist_user9")
     bed_id = _make_bed(tok)
-    r = client.get(f"/beds/{bed_id}/moisture", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture", **_auth(tok))
     assert r.status_code == 200
     assert r.json() == []
 
@@ -178,7 +182,7 @@ def test_list_readings_multiple_ordered_newest_first():
     _submit(tok, bed_id, 30.0, read_at=ts_old)
     _submit(tok, bed_id, 50.0, read_at=ts_mid)
     _submit(tok, bed_id, 70.0, read_at=ts_new)
-    r = client.get(f"/beds/{bed_id}/moisture", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture", **_auth(tok))
     assert r.status_code == 200
     data = r.json()
     assert len(data) == 3
@@ -192,7 +196,7 @@ def test_list_readings_limit():
     bed_id = _make_bed(tok)
     for i in range(5):
         _submit(tok, bed_id, float(i * 10))
-    r = client.get(f"/beds/{bed_id}/moisture?limit=3", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture?limit=3", **_auth(tok))
     assert r.status_code == 200
     assert len(r.json()) == 3
 
@@ -200,6 +204,7 @@ def test_list_readings_limit():
 def test_list_readings_unauthenticated():
     tok = _register_and_login("moist_user12")
     bed_id = _make_bed(tok)
+    client.cookies.clear()
     r = client.get(f"/beds/{bed_id}/moisture")
     assert r.status_code == 401
 
@@ -209,7 +214,7 @@ def test_list_readings_unauthenticated():
 def test_latest_no_readings():
     tok = _register_and_login("moist_user13")
     bed_id = _make_bed(tok)
-    r = client.get(f"/beds/{bed_id}/moisture/latest", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture/latest", **_auth(tok))
     assert r.status_code == 200
     assert r.json() is None
 
@@ -223,7 +228,7 @@ def test_latest_returns_most_recent_by_read_at():
     # Submit older one second, then newer one first — submission order shouldn't matter
     _submit(tok, bed_id, 20.0, read_at=ts_new)
     _submit(tok, bed_id, 10.0, read_at=ts_old)
-    r = client.get(f"/beds/{bed_id}/moisture/latest", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture/latest", **_auth(tok))
     assert r.status_code == 200
     assert r.json()["moisture_pct"] == 20.0
 
@@ -231,6 +236,7 @@ def test_latest_returns_most_recent_by_read_at():
 def test_latest_unauthenticated():
     tok = _register_and_login("moist_user15")
     bed_id = _make_bed(tok)
+    client.cookies.clear()
     r = client.get(f"/beds/{bed_id}/moisture/latest")
     assert r.status_code == 401
 
@@ -250,7 +256,7 @@ def test_other_user_cannot_list_foreign_bed_readings():
     tok_b = _register_and_login("moist_bob2")
     bed_id = _make_bed(tok_a)
     _submit(tok_a, bed_id, 50.0)
-    r = client.get(f"/beds/{bed_id}/moisture", headers=_auth(tok_b))
+    r = client.get(f"/beds/{bed_id}/moisture", **_auth(tok_b))
     assert r.status_code == 404
 
 
@@ -258,7 +264,7 @@ def test_other_user_cannot_get_latest_from_foreign_bed():
     tok_a = _register_and_login("moist_alice3")
     tok_b = _register_and_login("moist_bob3")
     bed_id = _make_bed(tok_a)
-    r = client.get(f"/beds/{bed_id}/moisture/latest", headers=_auth(tok_b))
+    r = client.get(f"/beds/{bed_id}/moisture/latest", **_auth(tok_b))
     assert r.status_code == 404
 
 
@@ -270,10 +276,10 @@ def test_readings_cascade_on_bed_delete():
     _submit(tok, bed_id, 45.0)
     _submit(tok, bed_id, 55.0)
     # Delete the bed
-    client.delete(f"/beds/{bed_id}", headers=_auth(tok))
+    client.delete(f"/beds/{bed_id}", **_auth(tok))
     # Recreate a bed to verify old readings are gone (DB-level cascade)
     new_bed_id = _make_bed(tok, "New Bed")
-    r = client.get(f"/beds/{new_bed_id}/moisture", headers=_auth(tok))
+    r = client.get(f"/beds/{new_bed_id}/moisture", **_auth(tok))
     assert r.status_code == 200
     assert r.json() == []
 
@@ -321,7 +327,7 @@ def test_list_readings_limit_too_high_rejected():
     """limit > 500 must be rejected with 422."""
     tok = _register_and_login("moist_limituser1")
     bed_id = _make_bed(tok)
-    r = client.get(f"/beds/{bed_id}/moisture?limit=501", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture?limit=501", **_auth(tok))
     assert r.status_code == 422
 
 
@@ -329,5 +335,5 @@ def test_list_readings_limit_zero_rejected():
     """limit=0 must be rejected with 422 (ge=1)."""
     tok = _register_and_login("moist_limituser2")
     bed_id = _make_bed(tok)
-    r = client.get(f"/beds/{bed_id}/moisture?limit=0", headers=_auth(tok))
+    r = client.get(f"/beds/{bed_id}/moisture?limit=0", **_auth(tok))
     assert r.status_code == 422

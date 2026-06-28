@@ -1,7 +1,6 @@
 import logging
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import Depends, HTTPException, Request, status
 from jose import JWTError
 from sqlalchemy.orm import Session
 
@@ -11,23 +10,20 @@ from ..models.user import User
 
 logger = logging.getLogger("garden.security")
 
-# auto_error=False so we can return 401 instead of HTTPBearer's default 403
-_bearer = HTTPBearer(auto_error=False)
-
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    request: Request,
     db: Session = Depends(get_db),
 ) -> User:
-    if credentials is None:
+    token = request.cookies.get("access_token")
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated.",
-            headers={"WWW-Authenticate": "Bearer"},
         )
 
     try:
-        payload = decode_access_token(credentials.credentials)
+        payload = decode_access_token(token)
         user_id = int(payload["sub"])
     except (JWTError, KeyError, ValueError):
         logger.warning(
@@ -37,7 +33,6 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
-            headers={"WWW-Authenticate": "Bearer"},
         )
 
     user = db.query(User).filter(User.id == user_id).first()
@@ -45,7 +40,6 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
-            headers={"WWW-Authenticate": "Bearer"},
         )
 
     return user

@@ -65,7 +65,10 @@ _PASSWORD = "GardenPass1"
 def _register_and_login(username: str = "gardener") -> dict:
     client.post("/auth/register", json={"username": username, "password": _PASSWORD})
     r = client.post("/auth/login", json={"username": username, "password": _PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {
+        "cookies": {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]},
+        "headers": {"X-CSRF-Token": r.cookies["csrf_token"]},
+    }
 
 
 def _all_plants() -> list[Plant]:
@@ -165,13 +168,13 @@ class TestListPlants:
 
     def test_returns_all_31(self):
         headers = _register_and_login()
-        r = client.get("/plants", headers=headers)
+        r = client.get("/plants", **headers)
         assert r.status_code == 200
         assert len(r.json()) == 31
 
     def test_response_fields_present(self):
         headers = _register_and_login()
-        r = client.get("/plants", headers=headers)
+        r = client.get("/plants", **headers)
         plant = r.json()[0]
         for field in (
             "id", "name", "days_between_watering", "moisture_threshold",
@@ -181,64 +184,64 @@ class TestListPlants:
 
     def test_ordered_by_name(self):
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants", **headers).json()]
         assert names == sorted(names)
 
     def test_zone_filter_6a_excludes_rosemary(self):
         # Rosemary zone_min is 7a — should not appear for 6a
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=6a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=6a", **headers).json()]
         assert "Rosemary" not in names
 
     def test_zone_filter_7a_includes_rosemary(self):
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=7a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=7a", **headers).json()]
         assert "Rosemary" in names
 
     def test_zone_filter_6a_includes_lavender(self):
         # Lavender is 5a–9b — 6a is within range
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=6a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=6a", **headers).json()]
         assert "Lavender" in names
 
     def test_zone_filter_6a_excludes_winter_savory_at_boundary(self):
         # Winter Savory is 5a–8b — 6a is within range, should be included
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=6a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=6a", **headers).json()]
         assert "Winter Savory" in names
 
     def test_zone_filter_9a_excludes_winter_savory(self):
         # Winter Savory zone_max is 8b — 9a is outside range
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=9a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=9a", **headers).json()]
         assert "Winter Savory" not in names
 
     def test_zone_filter_invalid_returns_422(self):
         headers = _register_and_login()
-        r = client.get("/plants?zone=99z", headers=headers)
+        r = client.get("/plants?zone=99z", **headers)
         assert r.status_code == 422
 
     def test_zone_filter_at_zone_min_boundary_inclusive(self):
         # Lavender zone_min = 5a; querying 5a should include it
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=5a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=5a", **headers).json()]
         assert "Lavender" in names
 
     def test_zone_filter_at_zone_max_boundary_inclusive(self):
         # Spinach zone_max = 9b; querying 9b should include it
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=9b", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=9b", **headers).json()]
         assert "Spinach" in names
 
     def test_zone_filter_beyond_zone_max_excludes(self):
         # Spinach zone_max = 9b; querying 10a should exclude it
         headers = _register_and_login()
-        names = [p["name"] for p in client.get("/plants?zone=10a", headers=headers).json()]
+        names = [p["name"] for p in client.get("/plants?zone=10a", **headers).json()]
         assert "Spinach" not in names
 
     def test_no_zone_filter_returns_all(self):
         headers = _register_and_login()
-        r = client.get("/plants", headers=headers)
+        r = client.get("/plants", **headers)
         assert len(r.json()) == 31
 
 
@@ -262,7 +265,7 @@ class TestGetPlant:
         finally:
             db.close()
         headers = _register_and_login()
-        r = client.get(f"/plants/{plant_id}", headers=headers)
+        r = client.get(f"/plants/{plant_id}", **headers)
         assert r.status_code == 200
         body = r.json()
         assert body["name"] == "Tomatoes"
@@ -277,7 +280,7 @@ class TestGetPlant:
         finally:
             db.close()
         headers = _register_and_login()
-        body = client.get(f"/plants/{plant_id}", headers=headers).json()
+        body = client.get(f"/plants/{plant_id}", **headers).json()
         for field in (
             "id", "name", "days_between_watering", "moisture_threshold",
             "fertilizer_type", "fertilizer_interval_days", "zone_min", "zone_max", "notes",
@@ -286,7 +289,7 @@ class TestGetPlant:
 
     def test_not_found_returns_404(self):
         headers = _register_and_login()
-        assert client.get("/plants/99999", headers=headers).status_code == 404
+        assert client.get("/plants/99999", **headers).status_code == 404
 
     def test_specific_plant_watering_data(self):
         db = _TestingSession()
@@ -296,7 +299,7 @@ class TestGetPlant:
         finally:
             db.close()
         headers = _register_and_login()
-        body = client.get(f"/plants/{plant_id}", headers=headers).json()
+        body = client.get(f"/plants/{plant_id}", **headers).json()
         assert body["days_between_watering"] == 14
         assert body["moisture_threshold"] == 20
         assert body["fertilizer_interval_days"] == 90

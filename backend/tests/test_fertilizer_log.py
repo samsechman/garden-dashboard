@@ -72,17 +72,20 @@ _NO_WEATHER = WeatherResponse(available=False, reason="no_key")
 def _register_and_login(username: str = "gardener") -> dict:
     client.post("/auth/register", json={"username": username, "password": _PASSWORD})
     r = client.post("/auth/login", json={"username": username, "password": _PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {
+        "cookies": {"access_token": r.cookies["access_token"], "csrf_token": r.cookies["csrf_token"]},
+        "headers": {"X-CSRF-Token": r.cookies["csrf_token"]},
+    }
 
 
 def _create_bed(headers: dict, name: str = "Raised Bed 1") -> int:
-    r = client.post("/beds", json={"name": name}, headers=headers)
+    r = client.post("/beds", json={"name": name}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
 
 def _plant_id(headers: dict, name: str = "Tomatoes") -> int:
-    r = client.get("/plants", headers=headers)
+    r = client.get("/plants", **headers)
     return next(p["id"] for p in r.json() if p["name"] == name)
 
 
@@ -90,7 +93,7 @@ def _create_placement(headers: dict, bed_id: int, plant_id: int) -> int:
     r = client.post(
         f"/beds/{bed_id}/placements",
         json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0, "planted_date": "2026-01-01"},
-        headers=headers,
+        **headers,
     )
     assert r.status_code == 201
     return r.json()["id"]
@@ -109,7 +112,7 @@ def _create_log(
     **extra,
 ) -> dict:
     body = {"applied_date": applied_date, "product_name": product_name, **extra}
-    r = client.post(_log_url(bed_id, placement_id), json=body, headers=headers)
+    r = client.post(_log_url(bed_id, placement_id), json=body, **headers)
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -127,17 +130,20 @@ class TestAuth:
 
     def test_create_requires_auth(self):
         h, bid, pid = self._setup()
+        client.cookies.clear()
         r = client.post(_log_url(bid, pid), json={"applied_date": "2026-06-01", "product_name": "X"})
         assert r.status_code == 401
 
     def test_list_requires_auth(self):
         h, bid, pid = self._setup()
+        client.cookies.clear()
         r = client.get(_log_url(bid, pid))
         assert r.status_code == 401
 
     def test_delete_requires_auth(self):
         h, bid, pid = self._setup()
         log = _create_log(h, bid, pid)
+        client.cookies.clear()
         r = client.delete(f"{_log_url(bid, pid)}/{log['id']}")
         assert r.status_code == 401
 
@@ -156,7 +162,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "Tomato-tone"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 201
         body = r.json()
@@ -179,7 +185,7 @@ class TestCreate:
                 "unit": "tbsp",
                 "notes": "Diluted 1:4 in water",
             },
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 201
         body = r.json()
@@ -191,7 +197,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "  Osmocote  "},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 201
         assert r.json()["product_name"] == "Osmocote"
@@ -200,7 +206,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": ""},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -208,7 +214,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "   "},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -216,7 +222,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"product_name": "Tomato-tone"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -224,7 +230,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "X", "quantity": -1},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -232,7 +238,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "X", "quantity": 0},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -240,7 +246,7 @@ class TestCreate:
         r = client.post(
             _log_url(self.bid, self.pid),
             json={"applied_date": "2026-06-15", "product_name": "X" * 201},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 422
 
@@ -256,21 +262,21 @@ class TestList:
         self.pid = _create_placement(self.h, self.bid, _plant_id(self.h))
 
     def test_list_empty(self):
-        r = client.get(_log_url(self.bid, self.pid), headers=self.h)
+        r = client.get(_log_url(self.bid, self.pid), **self.h)
         assert r.status_code == 200
         assert r.json() == []
 
     def test_list_returns_all_logs(self):
         _create_log(self.h, self.bid, self.pid, applied_date="2026-06-01")
         _create_log(self.h, self.bid, self.pid, applied_date="2026-06-15")
-        r = client.get(_log_url(self.bid, self.pid), headers=self.h)
+        r = client.get(_log_url(self.bid, self.pid), **self.h)
         assert r.status_code == 200
         assert len(r.json()) == 2
 
     def test_list_newest_first(self):
         _create_log(self.h, self.bid, self.pid, applied_date="2026-05-01", product_name="Old")
         _create_log(self.h, self.bid, self.pid, applied_date="2026-06-15", product_name="New")
-        r = client.get(_log_url(self.bid, self.pid), headers=self.h)
+        r = client.get(_log_url(self.bid, self.pid), **self.h)
         assert r.status_code == 200
         logs = r.json()
         assert logs[0]["product_name"] == "New"
@@ -278,7 +284,7 @@ class TestList:
 
     def test_list_response_fields(self):
         _create_log(self.h, self.bid, self.pid, quantity=1.5, unit="oz", notes="Test note")
-        r = client.get(_log_url(self.bid, self.pid), headers=self.h)
+        r = client.get(_log_url(self.bid, self.pid), **self.h)
         log = r.json()[0]
         assert set(log.keys()) >= {
             "id", "placement_id", "applied_date", "product_name",
@@ -293,15 +299,15 @@ class TestList:
         r = client.post(
             f"/beds/{self.bid}/placements",
             json={"plant_id": _plant_id(self.h, "Spinach"), "grid_row": 0, "grid_col": 1, "planted_date": "2026-01-01"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 201
         pid2 = r.json()["id"]
         _create_log(self.h, self.bid, self.pid)
         _create_log(self.h, self.bid, pid2, product_name="Spinach fert")
 
-        r1 = client.get(_log_url(self.bid, self.pid), headers=self.h)
-        r2 = client.get(_log_url(self.bid, pid2), headers=self.h)
+        r1 = client.get(_log_url(self.bid, self.pid), **self.h)
+        r2 = client.get(_log_url(self.bid, pid2), **self.h)
         # Each placement sees only its own logs
         assert len(r1.json()) == 1
         assert len(r2.json()) == 1
@@ -321,17 +327,17 @@ class TestDelete:
 
     def test_delete_returns_204(self):
         log = _create_log(self.h, self.bid, self.pid)
-        r = client.delete(f"{_log_url(self.bid, self.pid)}/{log['id']}", headers=self.h)
+        r = client.delete(f"{_log_url(self.bid, self.pid)}/{log['id']}", **self.h)
         assert r.status_code == 204
 
     def test_delete_removes_from_list(self):
         log = _create_log(self.h, self.bid, self.pid)
-        client.delete(f"{_log_url(self.bid, self.pid)}/{log['id']}", headers=self.h)
-        r = client.get(_log_url(self.bid, self.pid), headers=self.h)
+        client.delete(f"{_log_url(self.bid, self.pid)}/{log['id']}", **self.h)
+        r = client.get(_log_url(self.bid, self.pid), **self.h)
         assert r.json() == []
 
     def test_delete_nonexistent_log_is_404(self):
-        r = client.delete(f"{_log_url(self.bid, self.pid)}/99999", headers=self.h)
+        r = client.delete(f"{_log_url(self.bid, self.pid)}/99999", **self.h)
         assert r.status_code == 404
 
     def test_delete_log_from_wrong_placement_is_404(self):
@@ -339,13 +345,13 @@ class TestDelete:
         r = client.post(
             f"/beds/{self.bid}/placements",
             json={"plant_id": _plant_id(self.h, "Spinach"), "grid_row": 0, "grid_col": 1, "planted_date": "2026-01-01"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 201
         pid2 = r.json()["id"]
         log2 = _create_log(self.h, self.bid, pid2, product_name="Spinach fert")
         r = client.delete(
-            f"{_log_url(self.bid, self.pid)}/{log2['id']}", headers=self.h
+            f"{_log_url(self.bid, self.pid)}/{log2['id']}", **self.h
         )
         assert r.status_code == 404
 
@@ -364,7 +370,7 @@ class TestNotFound:
         r = client.post(
             _log_url(99999, self.pid),
             json={"applied_date": "2026-06-01", "product_name": "X"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 404
 
@@ -372,23 +378,23 @@ class TestNotFound:
         r = client.post(
             _log_url(self.bid, 99999),
             json={"applied_date": "2026-06-01", "product_name": "X"},
-            headers=self.h,
+            **self.h,
         )
         assert r.status_code == 404
 
     def test_list_nonexistent_bed(self):
-        r = client.get(_log_url(99999, self.pid), headers=self.h)
+        r = client.get(_log_url(99999, self.pid), **self.h)
         assert r.status_code == 404
 
     def test_list_nonexistent_placement(self):
-        r = client.get(_log_url(self.bid, 99999), headers=self.h)
+        r = client.get(_log_url(self.bid, 99999), **self.h)
         assert r.status_code == 404
 
     def test_placement_belonging_to_different_bed(self):
         # Create a second bed and placement; use wrong bed_id to access it
         bid2 = _create_bed(self.h, "Bed 2")
         pid2 = _create_placement(self.h, bid2, _plant_id(self.h, "Spinach"))
-        r = client.get(_log_url(self.bid, pid2), headers=self.h)
+        r = client.get(_log_url(self.bid, pid2), **self.h)
         assert r.status_code == 404
 
 
@@ -405,7 +411,7 @@ class TestUserIsolation:
         r = client.post(
             _log_url(bid, pid),
             json={"applied_date": "2026-06-01", "product_name": "X"},
-            headers=h_bob,
+            **h_bob,
         )
         assert r.status_code == 404
 
@@ -415,7 +421,7 @@ class TestUserIsolation:
         bid = _create_bed(h_alice)
         pid = _create_placement(h_alice, bid, _plant_id(h_alice))
         _create_log(h_alice, bid, pid)
-        r = client.get(_log_url(bid, pid), headers=h_bob)
+        r = client.get(_log_url(bid, pid), **h_bob)
         assert r.status_code == 404
 
     def test_cannot_delete_log_in_another_users_bed(self):
@@ -424,7 +430,7 @@ class TestUserIsolation:
         bid = _create_bed(h_alice)
         pid = _create_placement(h_alice, bid, _plant_id(h_alice))
         log = _create_log(h_alice, bid, pid)
-        r = client.delete(f"{_log_url(bid, pid)}/{log['id']}", headers=h_bob)
+        r = client.delete(f"{_log_url(bid, pid)}/{log['id']}", **h_bob)
         assert r.status_code == 404
 
 
@@ -446,7 +452,7 @@ class TestRecommendationIntegration:
                 "source": "manual",
                 "read_at": datetime.now(timezone.utc).isoformat(),
             },
-            headers=self.h,
+            **self.h,
         )
 
     def _get_rec_kinds(self) -> set[str]:
@@ -455,7 +461,7 @@ class TestRecommendationIntegration:
             new_callable=AsyncMock,
             return_value=_NO_WEATHER,
         ):
-            r = client.get("/recommendations", headers=self.h)
+            r = client.get("/recommendations", **self.h)
         assert r.status_code == 200
         recs = r.json()["beds"][0]["placements"][0]["recommendations"]
         return {rec["kind"] for rec in recs}
