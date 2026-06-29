@@ -119,7 +119,7 @@ def backup(
     try:
         # ── Step c: VACUUM INTO for a live-safe, consistent snapshot ─────────
         _log("Creating DB snapshot via VACUUM INTO …")
-       conn = sqlite3.connect(str(db_file))
+        conn = sqlite3.connect(str(db_file))
         try:
             conn.execute(f"VACUUM INTO '{staged_db}'")
         except Exception as exc:
