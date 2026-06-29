@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_FILE: str = "logs/garden.log"
 
+    # Backup storage directory (relative to backend/). Daily archives contain a
+    # consistent DB snapshot and a copy of .env (encryption + JWT keys) — apply
+    # the same access controls here that you use for .env itself. For real
+    # disaster-recovery protection, point this at storage on a separate physical
+    # device from the SD card (USB drive, network share, etc.) — the default is
+    # a safe working starting point but does NOT protect against the SD card itself
+    # failing.
+    BACKUP_DIR: str = "./backups"
+
     @field_validator("SECRET_KEY", "JWT_SECRET_KEY")
     @classmethod
     def validate_key_length(cls, v: str, info) -> str:

@@ -1,0 +1,19 @@
+# Garden Dashboard — backup timer unit
+#
+# Fires garden-backup.service once a day.  Persistent=true means if the Pi was
+# powered off through the scheduled time the backup runs at next boot rather
+# than being skipped entirely.
+#
+# Installation: see garden-backup.service
+
+[Unit]
+Description=Garden Dashboard — daily database backup timer
+Documentation=https://github.com/your-user/garden-dashboard
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=garden-backup.service
+
+[Install]
+WantedBy=timers.target

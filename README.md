@@ -1126,6 +1126,76 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 - **A fix exists** — follow the one-package-at-a-time upgrade process above, then re-run `pip-audit` to confirm it is clear.
 - **No fix exists yet** — suppress the specific finding with `pip-audit --ignore-vuln <VULN-ID>` so it does not keep flagging the same known, unfixable issue. Only do this after confirming there is genuinely no available fix, and note the reason in a comment if the ignore flag ever gets scripted.
 
+### Backup & Restore
+
+`backup_db.py` creates a daily, timestamped, gzip-compressed archive containing:
+- A consistent SQLite snapshot created via `VACUUM INTO` — safe while the app is running, no service restart required.
+- A copy of `.env` — includes the Fernet encryption key and JWT secret, required for full disaster recovery.
+
+Archives are written to `BACKUP_DIR` (default: `./backups`, set in `.env`) as `garden-backup-YYYYMMDD-HHMMSS.tar.gz`. The 14 most recent are retained; older ones are pruned automatically after each successful run.
+
+**Security note:** because `.env` (encryption + JWT keys) is included for full disaster recovery, wherever `BACKUP_DIR` ends up must be access-controlled the same way you protect `.env` itself. The backup script creates `BACKUP_DIR` with `700` permissions and each archive with `600` permissions automatically.
+
+**Storage note:** the default `BACKUP_DIR` is `./backups` inside the Pi's installation directory — on the same SD card as the live database. This is a safe working default but **does not protect against the SD card itself failing**. For real disaster-recovery protection, set `BACKUP_DIR` in `.env` to a mounted USB drive or network share, or periodically copy the backup folder to a separate machine.
+
+#### Enabling the systemd timer
+
+The timer fires `garden-backup.service` once daily. `Persistent=true` means a missed run (Pi was off) executes at next boot.
+
+```bash
+sudo cp backend/deploy/garden-backup.service /etc/systemd/system/
+sudo cp backend/deploy/garden-backup.timer   /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable garden-backup.timer
+sudo systemctl start garden-backup.timer
+```
+
+Check status:
+```bash
+systemctl list-timers --all | grep garden-backup   # when it last/next ran
+journalctl -u garden-backup                         # per-run logs
+```
+
+#### Manual backup
+
+```bash
+cd backend
+source .venv/bin/activate
+python backup_db.py
+```
+
+#### Restore procedure
+
+1. **Stop the garden service:**
+   ```bash
+   sudo systemctl stop garden
+   ```
+
+2. **Extract the chosen tarball:**
+   ```bash
+   cd /tmp
+   tar -xzf /opt/garden-dashboard/backend/backups/garden-backup-YYYYMMDD-HHMMSS.tar.gz
+   ```
+
+3. **Copy the files back into place:**
+   ```bash
+   cp /tmp/garden.db /opt/garden-dashboard/backend/garden.db
+   cp /tmp/.env      /opt/garden-dashboard/backend/.env
+   sude chown garden:garden /opt/garden-dashboard/backend/garden.db /opt/garden-dashboard/backend/.env
+   chmod 600 /opt/garden-dashboard/backend/.env
+   ```
+
+4. **Restart the service:**
+   ```bash
+   sudo systemctl start garden
+   ```
+
+5. **Verify:**
+   ```bash
+   curl https://<pi-address>/health   # should return {"status":"ok"}
+   ```
+   Then log in via the browser to confirm the app is working.
+
 ---
 
 ## 13. Known Limitations & Future Work
@@ -1141,6 +1211,8 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 **In-process weather cache.** `WeatherCache` is per-process. It does not survive restarts. With a single uvicorn worker this is fine, but it would not work in a multi-worker deployment.
 
 **SQLite only.** The design assumes a single writer (one uvicorn worker). SQLite's write locking would cause contention under concurrent writes. This is appropriate for a home Pi but not for multi-user scale-out.
+
+**Backups are local-only by default.** `backup_db.py` writes archives to `BACKUP_DIR` (default: `./backups`) on the Pi's SD card. This does not protect against the SD card itself failing. Point `BACKUP_DIR` at a mounted USB drive or network share, or periodically copy the backup folder to another machine, for true disaster-recovery protection.
 
 **No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
 

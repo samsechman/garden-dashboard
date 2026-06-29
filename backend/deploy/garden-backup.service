@@ -1,0 +1,38 @@
+# Garden Dashboard — backup service unit (run via garden-backup.timer)
+#
+# Installation (run once alongside the main service setup):
+#   sudo cp garden-backup.service /etc/systemd/system/garden-backup.service
+#   sudo cp garden-backup.timer   /etc/systemd/system/garden-backup.timer
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable garden-backup.timer
+#   sudo systemctl start garden-backup.timer
+#
+# Check status:
+#   systemctl list-timers --all | grep garden-backup
+#   journalctl -u garden-backup
+#
+# Adjust WorkingDirectory and ExecStart to match your actual installation
+# directory if it differs from /opt/garden-dashboard.
+
+[Unit]
+Description=Garden Dashboard — daily database backup
+Documentation=https://github.com/your-user/garden-dashboard
+After=garden.service
+
+[Service]
+Type=oneshot
+User=garden
+Group=garden
+WorkingDirectory=/opt/garden-dashboard/backend
+
+ExecStart=/opt/garden-dashboard/backend/.venv/bin/python backup_db.py
+
+# Send stdout/stderr to the systemd journal (view with: journalctl -u garden-backup)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=garden-backup
+
+# Hardening — mirror the main service
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/opt/garden-dashboard
