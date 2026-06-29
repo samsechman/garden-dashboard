@@ -1,6 +1,6 @@
 # Garden Dashboard
 
-A self-hosted garden management web app designed to run on a Raspberry Pi. Tracks garden beds, plant placements on a grid, soil moisture readings, fertilizer logs, and provides rule-based care recommendations driven by real weather data. No AI, no cloud sync — all data stays on your local network.
+A self-hosted garden management web app designed to run on a Raspberry Pi. Tracks garden beds, plant placements in an inches-based coordinate space, soil moisture readings, fertilizer logs, and provides rule-based care recommendations driven by real weather data. No AI, no cloud sync — all data stays on your local network.
 
 ---
 
@@ -24,7 +24,7 @@ A self-hosted garden management web app designed to run on a Raspberry Pi. Track
 
 ## 1. Overview
 
-Garden Dashboard is a single-family, self-hosted web application. A household can register one or more user accounts. Each user manages their own set of garden beds, each of which is a named space containing plant placements on a row/column grid.
+Garden Dashboard is a single-family, self-hosted web application. A household can register one or more user accounts. Each user manages their own set of garden beds, each of which is a named space containing plant placements in an inches-based CAD coordinate system.
 
 The app answers three questions:
 - **What's in my garden?** — bed layout, plant positions, planted dates
@@ -155,7 +155,7 @@ garden-dashboard/
 │   │   │   ├── user.py              # User ORM model
 │   │   │   ├── bed.py               # Bed ORM model
 │   │   │   ├── plant.py             # Plant ORM model (seed catalog)
-│   │   │   ├── plant_placement.py   # PlantPlacement ORM model (grid position)
+│   │   │   ├── plant_placement.py   # PlantPlacement ORM model (CAD inches position)
 │   │   │   ├── moisture_reading.py  # MoistureReading ORM model
 │   │   │   └── fertilizer_log.py    # FertilizerLog ORM model
 │   │   │
@@ -382,11 +382,15 @@ created_at           DATETIME    NOT NULL
 ### `beds`
 
 ```
-id          INTEGER  PK
-user_id     INTEGER  FK→users.id  ON DELETE CASCADE  NOT NULL  INDEX
-name        VARCHAR(200) NOT NULL
-notes       TEXT     NULLABLE
-created_at  DATETIME NOT NULL
+id             INTEGER  PK
+user_id        INTEGER  FK→users.id  ON DELETE CASCADE  NOT NULL  INDEX
+name           VARCHAR(200) NOT NULL
+width_inches   FLOAT    NOT NULL   CHECK (width_inches > 0)
+height_inches  FLOAT    NOT NULL   CHECK (height_inches > 0)
+x_inches       FLOAT    NOT NULL   DEFAULT 0.0
+y_inches       FLOAT    NOT NULL   DEFAULT 0.0
+notes          TEXT     NULLABLE
+created_at     DATETIME NOT NULL
 ```
 
 ### `plants` (seed catalog — read-only at runtime)
@@ -409,16 +413,17 @@ The seed catalog is 30 plants spanning zones 3a–11b. `frost_sensitive=True` fo
 ### `plant_placements`
 
 ```
-id           INTEGER  PK
-bed_id       INTEGER  FK→beds.id  ON DELETE CASCADE  NOT NULL  INDEX
-plant_id     INTEGER  FK→plants.id  NOT NULL
-grid_row     INTEGER  NOT NULL   -- [0, 999]
-grid_col     INTEGER  NOT NULL   -- [0, 999]
-planted_date DATE     NOT NULL
-notes        TEXT     NULLABLE
-created_at   DATETIME NOT NULL
-
-UNIQUE(bed_id, grid_row, grid_col)  -- enforced in DB and caught as 409 in the router
+id             INTEGER  PK
+bed_id         INTEGER  FK→beds.id  ON DELETE CASCADE  NOT NULL  INDEX
+plant_id       INTEGER  FK→plants.id  NOT NULL
+x_inches       FLOAT    NOT NULL   DEFAULT 0.0
+y_inches       FLOAT    NOT NULL   DEFAULT 0.0
+width_inches   FLOAT    NOT NULL   CHECK (width_inches > 0)
+height_inches  FLOAT    NOT NULL   CHECK (height_inches > 0)
+shape          VARCHAR(20) NOT NULL DEFAULT 'rectangle'  CHECK (shape IN ('rectangle', 'circle'))
+planted_date   DATE     NOT NULL
+notes          TEXT     NULLABLE
+created_at     DATETIME NOT NULL
 ```
 
 ### `moisture_readings`
@@ -491,6 +496,7 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 | `694107b5b327` | Added `plants.frost_sensitive` (server_default `0`); backfilled 16 frost-sensitive plants |
 | `05bf360c2f26` | Added `users.token_version` for session revocation |
 | `d6a60869882b` | Added `containers` table (freestanding pots/planters, data-layer only) |
+| `783b7eac7150` | Migrated `beds` and `plant_placements` from grid_row/grid_col to inches-based CAD coordinates |
 
 The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
 
@@ -549,11 +555,9 @@ Invalid `zone` query param returns 422.
 
 **`BedCreate`**: `{name: str (1–200 chars, trimmed), notes?: str (max 2000)}`.
 
-**`PlacementCreate`**: `{plant_id: int (>0), grid_row: int (0–999), grid_col: int (0–999), planted_date: date, notes?: str (max 2000)}`.
+**`PlacementCreate`**: `{plant_id: int (>0), x_inches: float (≥0), y_inches: float (≥0), width_inches: float (>0), height_inches: float (>0), shape: "rectangle"|"circle", planted_date: date, notes?: str (max 2000)}`.
 
 Accessing another user's bed returns 404 (not 403) to avoid leaking existence.
-
-Grid cell conflict returns 409 `"Grid position already occupied."`.
 
 **`PlacementResponse`** includes `plant_name` (joined from `plants` table, not a stored column).
 
@@ -683,7 +687,7 @@ All external input passes through Pydantic v2 schemas before reaching any router
 - `username` is validated against `r"[A-Za-z0-9_-]+"` (no spaces, no special chars) (`backend/app/schemas/auth.py:19`)
 - `password` is capped at 128 characters on both register and login to prevent DoS via bcrypt with long inputs
 - `moisture_pct` is `ge=0.0, le=100.0` (`backend/app/schemas/moisture.py:8`)
-- `grid_row`/`grid_col` are `ge=0, le=999`
+- `x_inches`/`y_inches` are `ge=0.0`; `width_inches`/`height_inches` are `gt=0.0`; `shape` is validated against `{"rectangle", "circle"}`
 - `zone` is validated against `VALID_ZONES` (the 18 valid USDA zone strings)
 - `api_key` is capped at 256 characters; `location` at 200 characters
 - `read_at` must not be more than 5 minutes in the future

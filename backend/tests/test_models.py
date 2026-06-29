@@ -2,9 +2,10 @@
 Tests for Step 6 — Database Models.
 
 Covers:
-- Bed: creation, required fields, created_at default, multiple beds per user
-- PlantPlacement: creation, grid position, planted_date is a date not datetime,
-  unique-position constraint per bed
+- Bed: creation, required fields, created_at default, multiple beds per user,
+  CHECK constraints on width_inches and height_inches
+- PlantPlacement: creation, position stored in inches, planted_date is a date not datetime,
+  CHECK constraints on shape/width/height
 - MoistureReading: creation, moisture_pct stored as float, read_at required
 - FertilizerLog: creation, nullable quantity/unit/notes, applied_date is a date
 - Cascade deletes:
@@ -68,8 +69,14 @@ def _make_user(db, username: str = "alice") -> User:
     return u
 
 
-def _make_bed(db, user: User, name: str = "Raised Bed 1") -> Bed:
-    b = Bed(user_id=user.id, name=name)
+def _make_bed(
+    db,
+    user: User,
+    name: str = "Raised Bed 1",
+    width_inches: float = 48.0,
+    height_inches: float = 48.0,
+) -> Bed:
+    b = Bed(user_id=user.id, name=name, width_inches=width_inches, height_inches=height_inches)
     db.add(b)
     db.flush()
     return b
@@ -83,14 +90,20 @@ def _make_placement(
     db,
     bed: Bed,
     plant: Plant,
-    row: int = 0,
-    col: int = 0,
+    x_inches: float = 0.0,
+    y_inches: float = 0.0,
+    width_inches: float = 12.0,
+    height_inches: float = 12.0,
+    shape: str = "rectangle",
 ) -> PlantPlacement:
     p = PlantPlacement(
         bed_id=bed.id,
         plant_id=plant.id,
-        grid_row=row,
-        grid_col=col,
+        x_inches=x_inches,
+        y_inches=y_inches,
+        width_inches=width_inches,
+        height_inches=height_inches,
+        shape=shape,
         planted_date=date(2026, 5, 1),
     )
     db.add(p)
@@ -164,7 +177,7 @@ class TestBed:
         db = _Session()
         try:
             u = _make_user(db)
-            b = Bed(user_id=u.id, name="Herb Garden", notes="North-facing wall.")
+            b = Bed(user_id=u.id, name="Herb Garden", width_inches=24.0, height_inches=36.0, notes="North-facing wall.")
             db.add(b)
             db.commit()
             assert db.get(Bed, b.id).notes == "North-facing wall."
@@ -187,7 +200,7 @@ class TestBed:
         db = _Session()
         try:
             u = _make_user(db)
-            db.add(Bed(user_id=u.id))  # missing name
+            db.add(Bed(user_id=u.id, width_inches=48.0, height_inches=48.0))  # missing name
             with pytest.raises(IntegrityError):
                 db.flush()
         finally:
@@ -197,7 +210,29 @@ class TestBed:
     def test_bed_user_id_fk_enforced(self):
         db = _Session()
         try:
-            db.add(Bed(user_id=99999, name="Ghost Bed"))
+            db.add(Bed(user_id=99999, name="Ghost Bed", width_inches=48.0, height_inches=48.0))
+            with pytest.raises(IntegrityError):
+                db.flush()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_bed_width_must_be_positive(self):
+        db = _Session()
+        try:
+            u = _make_user(db)
+            db.add(Bed(user_id=u.id, name="Zero Width", width_inches=0.0, height_inches=48.0))
+            with pytest.raises(IntegrityError):
+                db.flush()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_bed_height_must_be_positive(self):
+        db = _Session()
+        try:
+            u = _make_user(db)
+            db.add(Bed(user_id=u.id, name="Zero Height", width_inches=48.0, height_inches=0.0))
             with pytest.raises(IntegrityError):
                 db.flush()
         finally:
@@ -222,17 +257,20 @@ class TestPlantPlacement:
         finally:
             db.close()
 
-    def test_placement_stores_grid_position(self):
+    def test_placement_stores_position(self):
         db = _Session()
         try:
             u = _make_user(db)
             b = _make_bed(db, u)
             plant = _first_plant(db)
-            p = _make_placement(db, b, plant, row=3, col=7)
+            p = _make_placement(db, b, plant, x_inches=3.5, y_inches=7.0, width_inches=10.0, height_inches=8.0)
             db.commit()
+            db.expire(p)
             fetched = db.get(PlantPlacement, p.id)
-            assert fetched.grid_row == 3
-            assert fetched.grid_col == 7
+            assert fetched.x_inches == 3.5
+            assert fetched.y_inches == 7.0
+            assert fetched.width_inches == 10.0
+            assert fetched.height_inches == 8.0
         finally:
             db.close()
 
@@ -261,43 +299,16 @@ class TestPlantPlacement:
         finally:
             db.close()
 
-    def test_unique_position_constraint(self):
-        db = _Session()
-        try:
-            u = _make_user(db)
-            b = _make_bed(db, u)
-            plant = _first_plant(db)
-            _make_placement(db, b, plant, row=1, col=1)
-            db.add(PlantPlacement(
-                bed_id=b.id, plant_id=plant.id,
-                grid_row=1, grid_col=1, planted_date=date(2026, 5, 1),
-            ))
-            with pytest.raises(IntegrityError):
-                db.flush()
-        finally:
-            db.rollback()
-            db.close()
-
-    def test_same_position_different_beds_allowed(self):
-        db = _Session()
-        try:
-            u = _make_user(db)
-            b1 = _make_bed(db, u, "Bed 1")
-            b2 = _make_bed(db, u, "Bed 2")
-            plant = _first_plant(db)
-            _make_placement(db, b1, plant, row=0, col=0)
-            _make_placement(db, b2, plant, row=0, col=0)
-            db.commit()  # should not raise
-        finally:
-            db.close()
-
     def test_placement_bed_fk_enforced(self):
         db = _Session()
         try:
             plant = _first_plant(db)
             db.add(PlantPlacement(
                 bed_id=99999, plant_id=plant.id,
-                grid_row=0, grid_col=0, planted_date=date(2026, 5, 1),
+                x_inches=0.0, y_inches=0.0,
+                width_inches=12.0, height_inches=12.0,
+                shape="rectangle",
+                planted_date=date(2026, 5, 1),
             ))
             with pytest.raises(IntegrityError):
                 db.flush()
@@ -312,7 +323,64 @@ class TestPlantPlacement:
             b = _make_bed(db, u)
             db.add(PlantPlacement(
                 bed_id=b.id, plant_id=99999,
-                grid_row=0, grid_col=0, planted_date=date(2026, 5, 1),
+                x_inches=0.0, y_inches=0.0,
+                width_inches=12.0, height_inches=12.0,
+                shape="rectangle",
+                planted_date=date(2026, 5, 1),
+            ))
+            with pytest.raises(IntegrityError):
+                db.flush()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_placement_invalid_shape_rejected(self):
+        db = _Session()
+        try:
+            u = _make_user(db)
+            b = _make_bed(db, u)
+            db.add(PlantPlacement(
+                bed_id=b.id, plant_id=_first_plant(db).id,
+                x_inches=0.0, y_inches=0.0,
+                width_inches=12.0, height_inches=12.0,
+                shape="triangle",
+                planted_date=date(2026, 5, 1),
+            ))
+            with pytest.raises(IntegrityError):
+                db.flush()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_placement_width_must_be_positive(self):
+        db = _Session()
+        try:
+            u = _make_user(db)
+            b = _make_bed(db, u)
+            db.add(PlantPlacement(
+                bed_id=b.id, plant_id=_first_plant(db).id,
+                x_inches=0.0, y_inches=0.0,
+                width_inches=0.0, height_inches=12.0,
+                shape="rectangle",
+                planted_date=date(2026, 5, 1),
+            ))
+            with pytest.raises(IntegrityError):
+                db.flush()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_placement_height_must_be_positive(self):
+        db = _Session()
+        try:
+            u = _make_user(db)
+            b = _make_bed(db, u)
+            db.add(PlantPlacement(
+                bed_id=b.id, plant_id=_first_plant(db).id,
+                x_inches=0.0, y_inches=0.0,
+                width_inches=12.0, height_inches=0.0,
+                shape="rectangle",
+                planted_date=date(2026, 5, 1),
             ))
             with pytest.raises(IntegrityError):
                 db.flush()
@@ -494,8 +562,8 @@ class TestCascades:
         try:
             u = _make_user(db)
             b = _make_bed(db, u)
-            _make_placement(db, b, _first_plant(db), row=0, col=0)
-            _make_placement(db, b, _first_plant(db), row=0, col=1)
+            _make_placement(db, b, _first_plant(db))
+            _make_placement(db, b, _first_plant(db))
             db.commit()
             assert db.query(PlantPlacement).filter(PlantPlacement.bed_id == b.id).count() == 2
             db.delete(b)
@@ -608,8 +676,8 @@ class TestRelationships:
             u = _make_user(db)
             b = _make_bed(db, u)
             plant = _first_plant(db)
-            _make_placement(db, b, plant, row=0, col=0)
-            _make_placement(db, b, plant, row=0, col=1)
+            _make_placement(db, b, plant)
+            _make_placement(db, b, plant, x_inches=1.0, y_inches=1.0)
             db.commit()
             db.expire_all()
             fetched = db.get(Bed, b.id)

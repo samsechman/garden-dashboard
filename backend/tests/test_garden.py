@@ -7,8 +7,8 @@ Covers:
 - Cross-user isolation: users only see and modify their own beds
 - Placement CRUD: add, list, update, delete within a bed
 - Placement ownership: bed must belong to current user
-- Input validation: name length, grid bounds, invalid plant_id, notes length
-- Position conflict: duplicate grid cell in same bed returns 409
+- Input validation: name length, invalid plant_id, notes length,
+  negative x_inches, zero/negative width_inches, invalid shape
 - Cascade delete: deleting a bed removes its placements
 """
 from datetime import date
@@ -83,8 +83,14 @@ def _seed_plant_id() -> int:
         db.close()
 
 
-def _create_bed(token: str, name: str = "Bed A", notes: str | None = None) -> dict:
-    payload: dict = {"name": name}
+def _create_bed(
+    token: str,
+    name: str = "Bed A",
+    notes: str | None = None,
+    width_inches: float = 48.0,
+    height_inches: float = 48.0,
+) -> dict:
+    payload: dict = {"name": name, "width_inches": width_inches, "height_inches": height_inches}
     if notes is not None:
         payload["notes"] = notes
     r = client.post("/beds", json=payload, **_auth(token))
@@ -95,16 +101,22 @@ def _create_placement(
     token: str,
     bed_id: int,
     plant_id: int,
-    row: int = 0,
-    col: int = 0,
+    x_inches: float = 0.0,
+    y_inches: float = 0.0,
+    width_inches: float = 12.0,
+    height_inches: float = 12.0,
+    shape: str = "rectangle",
     planted_date: str | None = None,
 ) -> dict:
     return client.post(
         f"/beds/{bed_id}/placements",
         json={
             "plant_id": plant_id,
-            "grid_row": row,
-            "grid_col": col,
+            "x_inches": x_inches,
+            "y_inches": y_inches,
+            "width_inches": width_inches,
+            "height_inches": height_inches,
+            "shape": shape,
             "planted_date": planted_date or _TODAY,
         },
         **_auth(token),
@@ -141,7 +153,11 @@ class TestCreateBed:
 
     def test_name_whitespace_stripped(self):
         token = _register_and_login("alice")
-        r = client.post("/beds", json={"name": "  Bed A  "}, **_auth(token))
+        r = client.post(
+            "/beds",
+            json={"name": "  Bed A  ", "width_inches": 48.0, "height_inches": 48.0},
+            **_auth(token),
+        )
         assert r.status_code == 201
         assert r.json()["name"] == "Bed A"
 
@@ -338,12 +354,21 @@ class TestCreatePlacement:
         token = _register_and_login("alice")
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token).json()["id"]
-        r = _create_placement(token, bed_id, plant_id, row=1, col=2, planted_date="2025-05-01")
+        r = _create_placement(
+            token, bed_id, plant_id,
+            x_inches=1.0, y_inches=2.0,
+            width_inches=10.0, height_inches=8.0,
+            shape="rectangle",
+            planted_date="2025-05-01",
+        )
         data = r.json()
         assert data["bed_id"] == bed_id
         assert data["plant_id"] == plant_id
-        assert data["grid_row"] == 1
-        assert data["grid_col"] == 2
+        assert data["x_inches"] == 1.0
+        assert data["y_inches"] == 2.0
+        assert data["width_inches"] == 10.0
+        assert data["height_inches"] == 8.0
+        assert data["shape"] == "rectangle"
         assert data["planted_date"] == "2025-05-01"
 
     def test_notes_optional(self):
@@ -359,8 +384,15 @@ class TestCreatePlacement:
         bed_id = _create_bed(token).json()["id"]
         r = client.post(
             f"/beds/{bed_id}/placements",
-            json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0,
-                  "planted_date": _TODAY, "notes": "Watch for aphids"},
+            json={
+                "plant_id": plant_id,
+                "x_inches": 0.0,
+                "y_inches": 0.0,
+                "width_inches": 12.0,
+                "height_inches": 12.0,
+                "planted_date": _TODAY,
+                "notes": "Watch for aphids",
+            },
             **_auth(token),
         )
         assert r.status_code == 201
@@ -391,41 +423,57 @@ class TestCreatePlacement:
         r = _create_placement(token, bed_id, plant_id=99999)
         assert r.status_code == 404
 
-    def test_duplicate_grid_position_returns_409(self):
-        token = _register_and_login("alice")
-        plant_id = _seed_plant_id()
-        bed_id = _create_bed(token).json()["id"]
-        _create_placement(token, bed_id, plant_id, row=0, col=0)
-        r = _create_placement(token, bed_id, plant_id, row=0, col=0)
-        assert r.status_code == 409
-
-    def test_same_position_different_beds_ok(self):
-        token = _register_and_login("alice")
-        plant_id = _seed_plant_id()
-        bed1 = _create_bed(token, "Bed 1").json()["id"]
-        bed2 = _create_bed(token, "Bed 2").json()["id"]
-        _create_placement(token, bed1, plant_id, row=0, col=0)
-        r = _create_placement(token, bed2, plant_id, row=0, col=0)
-        assert r.status_code == 201
-
-    def test_grid_row_negative_returns_422(self):
+    def test_negative_x_inches_returns_422(self):
         token = _register_and_login("alice")
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token).json()["id"]
         r = client.post(
             f"/beds/{bed_id}/placements",
-            json={"plant_id": plant_id, "grid_row": -1, "grid_col": 0, "planted_date": _TODAY},
+            json={
+                "plant_id": plant_id,
+                "x_inches": -1.0,
+                "y_inches": 0.0,
+                "width_inches": 12.0,
+                "height_inches": 12.0,
+                "planted_date": _TODAY,
+            },
             **_auth(token),
         )
         assert r.status_code == 422
 
-    def test_grid_col_too_large_returns_422(self):
+    def test_zero_width_inches_returns_422(self):
         token = _register_and_login("alice")
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token).json()["id"]
         r = client.post(
             f"/beds/{bed_id}/placements",
-            json={"plant_id": plant_id, "grid_row": 0, "grid_col": 1000, "planted_date": _TODAY},
+            json={
+                "plant_id": plant_id,
+                "x_inches": 0.0,
+                "y_inches": 0.0,
+                "width_inches": 0.0,
+                "height_inches": 12.0,
+                "planted_date": _TODAY,
+            },
+            **_auth(token),
+        )
+        assert r.status_code == 422
+
+    def test_invalid_shape_returns_422(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token).json()["id"]
+        r = client.post(
+            f"/beds/{bed_id}/placements",
+            json={
+                "plant_id": plant_id,
+                "x_inches": 0.0,
+                "y_inches": 0.0,
+                "width_inches": 12.0,
+                "height_inches": 12.0,
+                "shape": "triangle",
+                "planted_date": _TODAY,
+            },
             **_auth(token),
         )
         assert r.status_code == 422
@@ -436,7 +484,13 @@ class TestCreatePlacement:
         bed_id = _create_bed(token).json()["id"]
         r = client.post(
             f"/beds/{bed_id}/placements",
-            json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0},
+            json={
+                "plant_id": plant_id,
+                "x_inches": 0.0,
+                "y_inches": 0.0,
+                "width_inches": 12.0,
+                "height_inches": 12.0,
+            },
             **_auth(token),
         )
         assert r.status_code == 422
@@ -447,8 +501,15 @@ class TestCreatePlacement:
         bed_id = _create_bed(token).json()["id"]
         r = client.post(
             f"/beds/{bed_id}/placements",
-            json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0,
-                  "planted_date": _TODAY, "notes": "x" * 2001},
+            json={
+                "plant_id": plant_id,
+                "x_inches": 0.0,
+                "y_inches": 0.0,
+                "width_inches": 12.0,
+                "height_inches": 12.0,
+                "planted_date": _TODAY,
+                "notes": "x" * 2001,
+            },
             **_auth(token),
         )
         assert r.status_code == 422
@@ -468,8 +529,8 @@ class TestListPlacements:
         token = _register_and_login("alice")
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token).json()["id"]
-        _create_placement(token, bed_id, plant_id, row=0, col=0)
-        _create_placement(token, bed_id, plant_id, row=1, col=1)
+        _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0)
+        _create_placement(token, bed_id, plant_id, x_inches=1.0, y_inches=1.0)
         r = client.get(f"/beds/{bed_id}/placements", **_auth(token))
         assert r.status_code == 200
         assert len(r.json()) == 2
@@ -495,7 +556,7 @@ class TestListPlacements:
         plant_id = _seed_plant_id()
         bed1 = _create_bed(token, "Bed 1").json()["id"]
         bed2 = _create_bed(token, "Bed 2").json()["id"]
-        _create_placement(token, bed1, plant_id, row=0, col=0)
+        _create_placement(token, bed1, plant_id)
 
         r = client.get(f"/beds/{bed2}/placements", **_auth(token))
         assert r.json() == []
@@ -515,12 +576,12 @@ class TestUpdatePlacement:
         token, bed_id, pid, _ = self._setup()
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
-            json={"grid_row": 3, "grid_col": 4},
+            json={"x_inches": 3.0, "y_inches": 4.0},
             **_auth(token),
         )
         assert r.status_code == 200
-        assert r.json()["grid_row"] == 3
-        assert r.json()["grid_col"] == 4
+        assert r.json()["x_inches"] == 3.0
+        assert r.json()["y_inches"] == 4.0
 
     def test_update_notes(self):
         token, bed_id, pid, _ = self._setup()
@@ -537,18 +598,8 @@ class TestUpdatePlacement:
         original = client.get(f"/beds/{bed_id}/placements", **_auth(token)).json()[0]
         r = client.put(f"/beds/{bed_id}/placements/{pid}", json={}, **_auth(token))
         assert r.status_code == 200
-        assert r.json()["grid_row"] == original["grid_row"]
-        assert r.json()["grid_col"] == original["grid_col"]
-
-    def test_update_to_occupied_position_returns_409(self):
-        token, bed_id, pid, plant_id = self._setup()
-        _create_placement(token, bed_id, plant_id, row=5, col=5)
-        r = client.put(
-            f"/beds/{bed_id}/placements/{pid}",
-            json={"grid_row": 5, "grid_col": 5},
-            **_auth(token),
-        )
-        assert r.status_code == 409
+        assert r.json()["x_inches"] == original["x_inches"]
+        assert r.json()["y_inches"] == original["y_inches"]
 
     def test_invalid_plant_id_returns_404(self):
         token, bed_id, pid, _ = self._setup()
@@ -567,7 +618,7 @@ class TestUpdatePlacement:
         pid = _create_placement(token_a, bed_id, plant_id).json()["id"]
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
-            json={"grid_row": 9},
+            json={"x_inches": 9.0},
             **_auth(token_b),
         )
         assert r.status_code == 404
@@ -576,7 +627,7 @@ class TestUpdatePlacement:
         token, bed_id, _, _ = self._setup()
         r = client.put(
             f"/beds/{bed_id}/placements/99999",
-            json={"grid_row": 1},
+            json={"x_inches": 1.0},
             **_auth(token),
         )
         assert r.status_code == 404
@@ -590,7 +641,7 @@ class TestUpdatePlacement:
         # Attempt to update placement from bed1 via bed2's URL
         r = client.put(
             f"/beds/{bed2}/placements/{pid}",
-            json={"grid_row": 1},
+            json={"x_inches": 1.0},
             **_auth(token),
         )
         assert r.status_code == 404
@@ -600,11 +651,11 @@ class TestUpdatePlacement:
         r = client.put("/beds/1/placements/1", json={})
         assert r.status_code == 401
 
-    def test_grid_row_negative_returns_422(self):
+    def test_negative_x_inches_returns_422(self):
         token, bed_id, pid, _ = self._setup()
         r = client.put(
             f"/beds/{bed_id}/placements/{pid}",
-            json={"grid_row": -1},
+            json={"x_inches": -1.0},
             **_auth(token),
         )
         assert r.status_code == 422
@@ -658,11 +709,3 @@ class TestDeletePlacement:
         client.cookies.clear()
         r = client.delete("/beds/1/placements/1")
         assert r.status_code == 401
-
-    def test_delete_position_frees_it_for_reuse(self):
-        token, bed_id, pid = self._setup()
-        plant_id = _seed_plant_id()
-        client.delete(f"/beds/{bed_id}/placements/{pid}", **_auth(token))
-        # Re-create at same position — should succeed
-        r = _create_placement(token, bed_id, plant_id, row=0, col=0)
-        assert r.status_code == 201

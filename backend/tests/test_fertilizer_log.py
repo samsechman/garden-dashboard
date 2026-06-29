@@ -79,7 +79,7 @@ def _register_and_login(username: str = "gardener") -> dict:
 
 
 def _create_bed(headers: dict, name: str = "Raised Bed 1") -> int:
-    r = client.post("/beds", json={"name": name}, **headers)
+    r = client.post("/beds", json={"name": name, "width_inches": 48.0, "height_inches": 48.0}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -92,7 +92,14 @@ def _plant_id(headers: dict, name: str = "Tomatoes") -> int:
 def _create_placement(headers: dict, bed_id: int, plant_id: int) -> int:
     r = client.post(
         f"/beds/{bed_id}/placements",
-        json={"plant_id": plant_id, "grid_row": 0, "grid_col": 0, "planted_date": "2026-01-01"},
+        json={
+            "plant_id": plant_id,
+            "x_inches": 0.0,
+            "y_inches": 0.0,
+            "width_inches": 12.0,
+            "height_inches": 12.0,
+            "planted_date": "2026-01-01",
+        },
         **headers,
     )
     assert r.status_code == 201
@@ -298,7 +305,12 @@ class TestList:
         # Create a second placement (different cell) and add a log to it
         r = client.post(
             f"/beds/{self.bid}/placements",
-            json={"plant_id": _plant_id(self.h, "Spinach"), "grid_row": 0, "grid_col": 1, "planted_date": "2026-01-01"},
+            json={
+                "plant_id": _plant_id(self.h, "Spinach"),
+                "x_inches": 0.0, "y_inches": 0.0,
+                "width_inches": 12.0, "height_inches": 12.0,
+                "planted_date": "2026-01-01",
+            },
             **self.h,
         )
         assert r.status_code == 201
@@ -344,7 +356,12 @@ class TestDelete:
         # Create a second placement (different cell) and a log for it; try to delete via first
         r = client.post(
             f"/beds/{self.bid}/placements",
-            json={"plant_id": _plant_id(self.h, "Spinach"), "grid_row": 0, "grid_col": 1, "planted_date": "2026-01-01"},
+            json={
+                "plant_id": _plant_id(self.h, "Spinach"),
+                "x_inches": 0.0, "y_inches": 0.0,
+                "width_inches": 12.0, "height_inches": 12.0,
+                "planted_date": "2026-01-01",
+            },
             **self.h,
         )
         assert r.status_code == 201

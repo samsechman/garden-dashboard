@@ -73,7 +73,7 @@ def _register_and_login(username: str = "gardener") -> dict:
 
 
 def _create_bed(headers: dict, name: str = "Bed 1") -> int:
-    r = client.post("/beds", json={"name": name}, **headers)
+    r = client.post("/beds", json={"name": name, "width_inches": 48.0, "height_inches": 48.0}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -83,10 +83,23 @@ def _plant_id(headers: dict, name: str) -> int:
     return next(p["id"] for p in r.json() if p["name"] == name)
 
 
-def _add_placement(headers: dict, bed_id: int, plant_id: int, row: int = 0, col: int = 0) -> int:
+def _add_placement(
+    headers: dict,
+    bed_id: int,
+    plant_id: int,
+    x_inches: float = 0.0,
+    y_inches: float = 0.0,
+) -> int:
     r = client.post(
         f"/beds/{bed_id}/placements",
-        json={"plant_id": plant_id, "grid_row": row, "grid_col": col, "planted_date": "2026-05-01"},
+        json={
+            "plant_id": plant_id,
+            "x_inches": x_inches,
+            "y_inches": y_inches,
+            "width_inches": 12.0,
+            "height_inches": 12.0,
+            "planted_date": "2026-05-01",
+        },
         **headers,
     )
     assert r.status_code == 201
@@ -191,8 +204,8 @@ class TestDashboardBeds:
         bed_id = _create_bed(headers)
         tomato_id = _plant_id(headers, "Tomatoes")
         basil_id = _plant_id(headers, "Basil")
-        _add_placement(headers, bed_id, tomato_id, row=0, col=0)
-        _add_placement(headers, bed_id, basil_id, row=0, col=1)
+        _add_placement(headers, bed_id, tomato_id, x_inches=0.0, y_inches=0.0)
+        _add_placement(headers, bed_id, basil_id, x_inches=0.0, y_inches=1.0)
 
         r = _dashboard(headers)
         placements = r.json()["beds"][0]["placements"]

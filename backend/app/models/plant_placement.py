@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..database import Base
@@ -15,8 +15,9 @@ if TYPE_CHECKING:
 class PlantPlacement(Base):
     __tablename__ = "plant_placements"
     __table_args__ = (
-        # Two plants cannot occupy the same grid cell in the same bed.
-        UniqueConstraint("bed_id", "grid_row", "grid_col", name="uq_placement_position"),
+        CheckConstraint("shape IN ('rectangle', 'circle')", name="ck_placement_shape"),
+        CheckConstraint("width_inches > 0", name="ck_placement_width_positive"),
+        CheckConstraint("height_inches > 0", name="ck_placement_height_positive"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -31,8 +32,11 @@ class PlantPlacement(Base):
         ForeignKey("plants.id"),
         nullable=False,
     )
-    grid_row: Mapped[int] = mapped_column(Integer, nullable=False)
-    grid_col: Mapped[int] = mapped_column(Integer, nullable=False)
+    x_inches: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    y_inches: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    width_inches: Mapped[float] = mapped_column(Float, nullable=False)
+    height_inches: Mapped[float] = mapped_column(Float, nullable=False)
+    shape: Mapped[str] = mapped_column(String(20), nullable=False, default="rectangle")
     planted_date: Mapped[date] = mapped_column(Date, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(

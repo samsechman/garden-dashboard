@@ -438,7 +438,7 @@ def _get_plant_id(headers: dict, name: str) -> int:
 
 
 def _create_bed(headers: dict, name: str = "Test Bed") -> int:
-    r = client.post("/beds", json={"name": name}, **headers)
+    r = client.post("/beds", json={"name": name, "width_inches": 48.0, "height_inches": 48.0}, **headers)
     assert r.status_code == 201
     return r.json()["id"]
 
@@ -448,8 +448,10 @@ def _add_placement(headers: dict, bed_id: int, plant_id: int) -> int:
         f"/beds/{bed_id}/placements",
         json={
             "plant_id": plant_id,
-            "grid_row": 0,
-            "grid_col": 0,
+            "x_inches": 0.0,
+            "y_inches": 0.0,
+            "width_inches": 12.0,
+            "height_inches": 12.0,
             "planted_date": "2026-01-01",
         },
         **headers,

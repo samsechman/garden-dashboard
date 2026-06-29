@@ -76,7 +76,7 @@ def _auth(session: dict) -> dict:
 
 
 def _make_bed(token: str, name: str = "Test Bed") -> int:
-    r = client.post("/beds", json={"name": name}, **_auth(token))
+    r = client.post("/beds", json={"name": name, "width_inches": 48.0, "height_inches": 48.0}, **_auth(token))
     assert r.status_code == 201
     return r.json()["id"]
 

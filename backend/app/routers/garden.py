@@ -1,7 +1,6 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -32,8 +31,11 @@ def _placement_to_response(p: PlantPlacement) -> PlacementResponse:
         bed_id=p.bed_id,
         plant_id=p.plant_id,
         plant_name=p.plant.name,
-        grid_row=p.grid_row,
-        grid_col=p.grid_col,
+        x_inches=p.x_inches,
+        y_inches=p.y_inches,
+        width_inches=p.width_inches,
+        height_inches=p.height_inches,
+        shape=p.shape,
         planted_date=p.planted_date,
         notes=p.notes,
         created_at=p.created_at,
@@ -48,7 +50,15 @@ def create_bed(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BedResponse:
-    bed = Bed(user_id=current_user.id, name=body.name, notes=body.notes)
+    bed = Bed(
+        user_id=current_user.id,
+        name=body.name,
+        notes=body.notes,
+        width_inches=body.width_inches,
+        height_inches=body.height_inches,
+        x_inches=body.x_inches,
+        y_inches=body.y_inches,
+    )
     db.add(bed)
     db.commit()
     db.refresh(bed)
@@ -82,6 +92,14 @@ def update_bed(
         bed.name = body.name
     if "notes" in body.model_fields_set:
         bed.notes = body.notes
+    if "width_inches" in body.model_fields_set and body.width_inches is not None:
+        bed.width_inches = body.width_inches
+    if "height_inches" in body.model_fields_set and body.height_inches is not None:
+        bed.height_inches = body.height_inches
+    if "x_inches" in body.model_fields_set and body.x_inches is not None:
+        bed.x_inches = body.x_inches
+    if "y_inches" in body.model_fields_set and body.y_inches is not None:
+        bed.y_inches = body.y_inches
     db.commit()
     db.refresh(bed)
     return BedResponse.model_validate(bed)
@@ -120,17 +138,16 @@ def create_placement(
     placement = PlantPlacement(
         bed_id=bed.id,
         plant_id=body.plant_id,
-        grid_row=body.grid_row,
-        grid_col=body.grid_col,
+        x_inches=body.x_inches,
+        y_inches=body.y_inches,
+        width_inches=body.width_inches,
+        height_inches=body.height_inches,
+        shape=body.shape,
         planted_date=body.planted_date,
         notes=body.notes,
     )
     db.add(placement)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Grid position already occupied.")
+    db.commit()
     db.refresh(placement)
     return _placement_to_response(placement)
 
@@ -171,21 +188,22 @@ def update_placement(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plant not found.")
         placement.plant_id = body.plant_id
 
-    if "grid_row" in body.model_fields_set and body.grid_row is not None:
-        placement.grid_row = body.grid_row
-    if "grid_col" in body.model_fields_set and body.grid_col is not None:
-        placement.grid_col = body.grid_col
+    if "x_inches" in body.model_fields_set and body.x_inches is not None:
+        placement.x_inches = body.x_inches
+    if "y_inches" in body.model_fields_set and body.y_inches is not None:
+        placement.y_inches = body.y_inches
+    if "width_inches" in body.model_fields_set and body.width_inches is not None:
+        placement.width_inches = body.width_inches
+    if "height_inches" in body.model_fields_set and body.height_inches is not None:
+        placement.height_inches = body.height_inches
+    if "shape" in body.model_fields_set and body.shape is not None:
+        placement.shape = body.shape
     if "planted_date" in body.model_fields_set and body.planted_date is not None:
         placement.planted_date = body.planted_date
     if "notes" in body.model_fields_set:
         placement.notes = body.notes
 
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Grid position already occupied.")
-
+    db.commit()
     db.refresh(placement)
     return _placement_to_response(placement)
 
