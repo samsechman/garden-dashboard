@@ -8,6 +8,7 @@ from ..database import Base
 
 if TYPE_CHECKING:
     from .bed import Bed
+    from .container import Container
 
 
 class User(Base):
@@ -41,6 +42,11 @@ class User(Base):
 
     beds: Mapped[list["Bed"]] = relationship(
         "Bed",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    containers: Mapped[list["Container"]] = relationship(
+        "Container",
         back_populates="user",
         cascade="all, delete-orphan",
     )

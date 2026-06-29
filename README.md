@@ -447,12 +447,35 @@ notes          TEXT     NULLABLE
 created_at     DATETIME NOT NULL
 ```
 
+### `containers`
+
+```
+id             INTEGER  PK
+user_id        INTEGER  FK→users.id  ON DELETE CASCADE  NOT NULL  INDEX
+name           VARCHAR(200) NOT NULL
+plant_id       INTEGER  FK→plants.id  NULLABLE          -- NULL = empty/unplanted pot
+planted_date   DATE     NULLABLE                        -- only meaningful when plant_id is set
+shape          VARCHAR(20)  NOT NULL DEFAULT 'rectangle'
+               CHECK(shape IN ('rectangle', 'circle'))
+x_inches       FLOAT    NOT NULL DEFAULT 0
+y_inches       FLOAT    NOT NULL DEFAULT 0
+width_inches   FLOAT    NOT NULL  CHECK(width_inches > 0)
+height_inches  FLOAT    NOT NULL  CHECK(height_inches > 0)
+               -- for circle shape, width/height represent the bounding square (diameter)
+notes          TEXT     NULLABLE
+created_at     DATETIME NOT NULL
+```
+
+Containers are freestanding pots/planters that are not tied to any Bed. They get their own position on the whole-garden canvas (canvas UI is a future feature; this table is data-layer only).
+
 ### Entity relationships
 
 ```
 User  1──* Bed
+User  1──* Container
 Bed   1──* PlantPlacement
 Plant *──* PlantPlacement   (many beds can contain the same plant species)
+Plant 0──* Container        (optional; a container may be empty)
 PlantPlacement 1──* MoistureReading  (via Bed, one reading per bed not per plant)
 PlantPlacement 1──* FertilizerLog
 ```
@@ -466,6 +489,8 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 | `19aacb750444` | Added `moisture_readings.source` (server_default `'manual'`) |
 | `a1e374062d82` | Added `users.location` (nullable) |
 | `694107b5b327` | Added `plants.frost_sensitive` (server_default `0`); backfilled 16 frost-sensitive plants |
+| `05bf360c2f26` | Added `users.token_version` for session revocation |
+| `d6a60869882b` | Added `containers` table (freestanding pots/planters, data-layer only) |
 
 The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
 
