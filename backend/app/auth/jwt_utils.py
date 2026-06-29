@@ -1,15 +1,20 @@
 from datetime import datetime, timezone, timedelta
+from typing import TYPE_CHECKING
 
 from jose import jwt, JWTError
 
 from ..config import settings
 
+if TYPE_CHECKING:
+    from ..models.user import User
+
 __all__ = ["create_access_token", "decode_access_token", "JWTError"]
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user: "User") -> str:
     payload = {
-        "sub": str(user_id),
+        "sub": str(user.id),
+        "ver": user.token_version,
         "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_EXPIRY_MINUTES),
         "iat": datetime.now(timezone.utc),
         "type": "access",

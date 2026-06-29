@@ -25,6 +25,7 @@ def get_current_user(
     try:
         payload = decode_access_token(token)
         user_id = int(payload["sub"])
+        token_version = int(payload["ver"])
     except (JWTError, KeyError, ValueError):
         logger.warning(
             "Invalid JWT presented",
@@ -37,6 +38,16 @@ def get_current_user(
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token.",
+        )
+
+    if user.token_version != token_version:
+        logger.warning(
+            "Stale token version presented (token logged out / superseded)",
+            extra={"event_type": "stale_token_version"},
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",

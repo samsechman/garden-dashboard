@@ -19,6 +19,8 @@ class User(Base):
     zone: Mapped[str] = mapped_column(String(10), default="6a", nullable=False)
     location: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, default=None)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Incremented on every logout — invalidates all previously issued tokens ("logout everywhere").
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # Encrypted OpenWeatherMap API key — never returned to the frontend.
     # Encrypted at rest with Fernet using FIELD_ENCRYPTION_KEY from .env.

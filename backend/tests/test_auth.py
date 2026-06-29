@@ -199,12 +199,14 @@ class TestLogin:
 # ── Logout ────────────────────────────────────────────────────────────────────
 
 class TestLogout:
-    def test_logout_returns_200_without_auth(self):
-        # logout requires no session — unauthenticated callers can always clear cookies
+    def test_logout_without_auth_returns_401(self):
+        # logout now requires a valid session — unauthenticated calls are rejected
         r = client.post("/auth/logout")
-        assert r.status_code == 200
+        assert r.status_code == 401
 
     def test_logout_returns_correct_body(self):
+        _register()
+        _login()
         r = client.post("/auth/logout")
         assert r.json() == {"detail": "Logged out."}
 
@@ -372,3 +374,39 @@ class TestProtectedRoutes:
             r = fresh.get("/auth/me", cookies={"access_token": "bad.token.here"})
         assert "traceback" not in r.text.lower()
         assert "jose" not in r.text.lower()
+
+
+# ── Session revocation ────────────────────────────────────────────────────────
+
+class TestSessionRevocation:
+    def test_new_user_has_token_version_zero(self):
+        _register()
+        user = _db_user()
+        assert user.token_version == 0
+
+    def test_token_from_before_logout_is_rejected(self):
+        """Token issued at login is invalidated after logout."""
+        _register()
+        _login()
+        pre_logout_token = client.cookies.get("access_token")
+        client.post("/auth/logout")
+
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.get("/auth/me", cookies={"access_token": pre_logout_token})
+        assert r.status_code == 401
+
+    def test_fresh_login_after_logout_works(self):
+        """After logout, a new login issues a valid token."""
+        _register()
+        _login()
+        client.post("/auth/logout")
+        _login()
+        r = client.get("/auth/me")
+        assert r.status_code == 200
+        assert r.json()["username"] == "alice"
+
+    def test_logout_without_session_returns_401(self):
+        """POST /auth/logout with no cookie present must return 401."""
+        with TestClient(app, raise_server_exceptions=False) as fresh:
+            r = fresh.post("/auth/logout")
+        assert r.status_code == 401

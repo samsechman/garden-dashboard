@@ -122,7 +122,7 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
         extra={"event_type": "login_success", "client_ip": ip},
     )
 
-    jwt_token = create_access_token(user.id)
+    jwt_token = create_access_token(user)
     csrf_token = secrets.token_urlsafe(32)
     cookie_kwargs = dict(
         samesite="strict",
@@ -137,7 +137,14 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
 
 
 @router.post("/logout")
-def logout(response: Response) -> dict:
+def logout(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    current_user.token_version += 1
+    db.commit()
+
     cookie_kwargs = dict(
         path="/",
         samesite="strict",

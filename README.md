@@ -58,7 +58,7 @@ graph TD
         OWM["OpenWeatherMap\nOne Call 3.0 + Geocoding"]
     end
 
-    FE -->|"HTTPS /api/*\nBearer token"| UV
+    FE -->|"HTTPS /api/*\ncookie + CSRF header"| UV
     UV --> MW
     MW --> CORS
     CORS --> API
@@ -72,10 +72,10 @@ graph TD
 
 ### Request lifecycle
 
-1. The browser sends a request to `https://<pi-ip>/api/<path>` with an `Authorization: Bearer <jwt>` header.
+1. The browser sends a request to `https://<pi-ip>/api/<path>`. The httpOnly `access_token` cookie is sent automatically by the browser. For mutating requests (POST/PUT/PATCH/DELETE outside `/auth/`), the frontend also attaches an `X-CSRF-Token` header carrying the value read from the readable `csrf_token` cookie.
 2. uvicorn hands the ASGI scope to `SecurityHeadersMiddleware`, which intercepts the `http.response.start` message on the way back out to inject security headers on *every* response (including 500s that bypass FastAPI's exception handlers).
 3. `CORSMiddleware` checks the `Origin` header against `settings.allowed_origins_list` and either adds CORS headers or blocks the request.
-4. FastAPI routes the request to the matching router. Almost every route has `Depends(get_current_user)`, which decodes the Bearer JWT, verifies the signature and expiry, and fetches the `User` row from SQLite.
+4. FastAPI routes the request to the matching router. Almost every route has `Depends(get_current_user)`, which reads the httpOnly `access_token` cookie, decodes and verifies the JWT (signature, expiry, and token version), and fetches the `User` row from SQLite.
 5. The route handler runs its business logic, calling SQLAlchemy for DB operations and the weather service when needed.
 6. Pydantic serialises the response, and the middleware injects security headers before bytes hit the wire.
 
@@ -160,7 +160,7 @@ garden-dashboard/
 │   │   │   └── fertilizer_log.py    # FertilizerLog ORM model
 │   │   │
 │   │   ├── schemas/
-│   │   │   ├── auth.py              # LoginRequest, RegisterRequest, TokenResponse, UserResponse
+│   │   │   ├── auth.py              # LoginRequest, RegisterRequest, UserResponse
 │   │   │   ├── garden.py            # BedCreate/Update/Response, PlacementCreate/Update/Response
 │   │   │   ├── plant.py             # PlantResponse
 │   │   │   ├── moisture.py          # MoistureCreate, MoistureResponse
@@ -473,7 +473,7 @@ The initial schema (before migrations) was created via `Base.metadata.create_all
 
 ## 7. API Reference
 
-All routes return JSON. Auth-required routes expect `Authorization: Bearer <token>`. Validation errors return HTTP 422 with body `{"detail": "Invalid request data."}` — the specific field errors are logged server-side only.
+All routes return JSON. Auth-required routes rely on the httpOnly `access_token` cookie sent automatically by the browser; mutating requests outside `/auth/` also require an `X-CSRF-Token` header matching the `csrf_token` cookie. Validation errors return HTTP 422 with body `{"detail": "Invalid request data."}` — the specific field errors are logged server-side only.
 
 ### System
 
@@ -486,14 +486,13 @@ All routes return JSON. Auth-required routes expect `Authorization: Bearer <toke
 | Method | Path | Auth | Request body | Response |
 |--------|------|------|-------------|----------|
 | `POST` | `/auth/register` | No | `{username, password}` | `201 UserResponse` |
-| `POST` | `/auth/login` | No | `{username, password}` | `200 TokenResponse` |
+| `POST` | `/auth/login` | No | `{username, password}` | `200 UserResponse` |
+| `POST` | `/auth/logout` | Yes | — | `200 {"detail": "Logged out."}` |
 | `GET` | `/auth/me` | Yes | — | `200 UserResponse` |
 
 **`RegisterRequest`** validation: username 3–50 chars, `[A-Za-z0-9_-]+` only; password 8–128 chars.
 
 **`LoginRequest`** validation: username ≤ 50 chars, password ≤ 128 chars (no complexity check on login).
-
-**`TokenResponse`**: `{access_token: str, token_type: "bearer"}`.
 
 **`UserResponse`**: `{id, username, zone, created_at}`. No password hash, no API key, no is_active.
 
@@ -621,26 +620,28 @@ Query strategy: one `selectinload` query for beds + placements + plant names, th
    - If wrong → increment failed_login_attempts
    - If failed_login_attempts >= 5 → set locked_until = now + 15 min → 401
    - If correct → reset failed_login_attempts = 0, locked_until = None
-   - Return TokenResponse with create_access_token(user.id)
+   - Set httpOnly `access_token` cookie via `create_access_token(user)` and a readable `csrf_token` cookie → return UserResponse
 ```
 
 All login failures return the identical error message `"Invalid credentials."` regardless of whether the account doesn't exist, the password is wrong, or the account is locked.
 
 ### Token
 
-JWTs are HS256-signed with `JWT_SECRET_KEY`. Payload: `{"sub": "<user_id>", "exp": ..., "iat": ..., "type": "access"}`. Default expiry: 60 minutes.
+JWTs are HS256-signed with `JWT_SECRET_KEY`. Payload: `{"sub": "<user_id>", "ver": <token_version>, "exp": ..., "iat": ..., "type": "access"}`. Default expiry: 60 minutes.
 
-### Token storage (frontend)
+### Session handling (frontend)
 
-The token is stored in `localStorage` under the key `auth_token` (`frontend/src/App.tsx:13`). On every API call, `apiFetch` reads it and adds `Authorization: Bearer <token>`. On a 401 response, `apiFetch` removes `auth_token` from `localStorage`, which causes the React state to return to the login page on the next render cycle.
+On successful login the server sets two cookies: an httpOnly `access_token` cookie (inaccessible to JavaScript) carrying the signed JWT, and a readable `csrf_token` cookie carrying a random nonce. `apiFetch` (`frontend/src/api/client.ts`) sends every request with `credentials: 'include'` so the browser attaches the `access_token` cookie automatically; it also reads `csrf_token` from `document.cookie` and adds it as an `X-CSRF-Token` header on every request. The backend's `CSRFMiddleware` enforces this header for all mutating requests outside `/auth/`.
+
+Because there is no client-readable token, auth state is established on mount: `App.tsx` fires `GET /auth/me` in a `useEffect` and shows a "Loading…" card until the response arrives. A 200 sets the logged-in user; a 401 renders the login page.
 
 ### Route protection
 
 `get_current_user` (`backend/app/dependencies/auth.py`) is a FastAPI `Depends` used on every protected route:
-1. Extracts the Bearer token via `HTTPBearer(auto_error=False)` — `auto_error=False` means no token returns `None` (so we can return 401 instead of HTTPBearer's default 403).
-2. Calls `decode_access_token(credentials.credentials)` — raises `JWTError` if invalid/expired.
-3. Fetches `User` by `payload["sub"]` and checks `user.is_active`.
-4. Returns the `User` ORM object, which routes then use directly.
+1. Reads the `access_token` cookie from the request — if absent, returns 401 "Not authenticated."
+2. Calls `decode_access_token(token)` and extracts `payload["sub"]` (user id) and `payload["ver"]` (token version) — any `JWTError`, `KeyError`, or `ValueError` returns 401 "Invalid or expired token."
+3. Fetches `User` by id and checks `user.is_active` — missing or inactive user returns 401.
+4. Compares `payload["ver"]` against `user.token_version` — a mismatch (stale token) returns 401; otherwise returns the `User` ORM object.
 
 ### Resource ownership
 
@@ -670,7 +671,7 @@ All DB access uses SQLAlchemy ORM queries or parameterised `text()` calls with `
 
 ### CORS
 
-`CORSMiddleware` is configured with `allow_origins=settings.allowed_origins_list` — a parsed list from the `ALLOWED_ORIGINS` env var. Wildcards are never used. Unknown origins are not reflected. Allowed methods: `GET, POST, PUT, DELETE, PATCH`. Allowed headers: `Authorization, Content-Type` only.
+`CORSMiddleware` is configured with `allow_origins=settings.allowed_origins_list` — a parsed list from the `ALLOWED_ORIGINS` env var. Wildcards are never used. Unknown origins are not reflected. Allowed methods: `GET, POST, PUT, DELETE, PATCH`. Allowed headers: `Authorization, Content-Type, X-CSRF-Token`.
 
 Tests confirm this in `test_security_foundation.py:TestCORS`.
 
@@ -772,9 +773,16 @@ All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17
 HTTP Rate limiting is applied per-IP via `slowapi`: global default of 120 requests/minute, tightened to 10/minute on `/auth/login` and 5/hour on `/auth/register`. No fail2ban integration.
 
 
+### Session revocation (token versioning)
+
+Every user has a `token_version` integer (default 0) stored in the database. Each issued JWT embeds the user's current `token_version` as the `ver` claim. On every `POST /auth/logout`, the server increments `token_version` and commits it before clearing the cookies. On every authenticated request, `get_current_user` compares the token's `ver` claim against the stored value; a mismatch returns 401 immediately.
+
+This means logout is effectively "logout everywhere" — all tokens previously issued for that user (including any cached by other clients or devices) are invalidated at once. There is no per-device or per-session granularity; that is intentional for this single-household deployment.
+
+`POST /auth/logout` requires a valid session. A request with no cookie or an already-invalidated token returns 401.
+
 ### Known non-hardened areas
 
-- **JWT stored in `localStorage`** — accessible to JavaScript and therefore to any XSS. The CSP (`default-src 'self'`) provides mitigation, but `httpOnly` cookies would be more robust.
 - **Nonce store is in-process memory** — cleared on restart. In a multi-process deployment (not currently used — single worker), replay protection would be ineffective.
 
 ---
@@ -1126,7 +1134,7 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 
 **Limited brute-force mitigation.** Per-IP rate limiting via `slowapi` (10/minute on login, 5/hour on register, 120/minute global default) supplements the account lockout (5 attempts, 15-minute lock). No fail2ban integration.
 
-**JWT in `localStorage`.** The bearer token is stored in `localStorage` and is therefore accessible to JavaScript. The `default-src 'self'` CSP significantly reduces XSS risk, but `httpOnly` cookies with `SameSite=Strict` would eliminate the attack surface entirely.
+**Logout invalidates all sessions ("logout everywhere").** The token-version mechanism increments a single counter per user on every logout, which invalidates every outstanding token for that user simultaneously. There is no per-device or per-session revocation — a logout on one device logs out all devices.
 
 **In-process nonce store.** The replay protection nonce store (`RequestSigner._seen_nonces`) lives in memory and is lost on process restart. This is acceptable for the current single-worker, single-process deployment.
 
@@ -1144,7 +1152,6 @@ This audits whatever is installed in your active venv against known CVEs (PyPI A
 
 ### Potential future work
 
-- Move JWT to `httpOnly`, `SameSite=Strict` cookies and add CSRF token validation
 - Sensor hardware integration (BLE polling loop, background task)
 - Frontend test suite (Vitest + React Testing Library)
 - GitHub Actions CI (run `pytest` on push/PR)
