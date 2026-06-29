@@ -34,8 +34,9 @@ describe('LoginPage', () => {
     )
   })
 
-  it('calls onLogin with the access token on successful login', async () => {
-    vi.mocked(login).mockResolvedValue({ access_token: 'tok-abc', token_type: 'bearer' })
+  it('calls onLogin with the user object on successful login', async () => {
+    const mockUser = { id: 1, username: 'alice', zone: '6a', created_at: '2026-01-01T00:00:00Z' }
+    vi.mocked(login).mockResolvedValue(mockUser)
     const onLogin = vi.fn()
     const user = userEvent.setup()
 
@@ -46,7 +47,7 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
     expect(onLogin).toHaveBeenCalledOnce()
-    expect(onLogin).toHaveBeenCalledWith('tok-abc')
+    expect(onLogin).toHaveBeenCalledWith(mockUser)
   })
 
   it('renders ApiError message with role="alert" and does not call onLogin', async () => {

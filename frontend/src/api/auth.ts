@@ -1,11 +1,13 @@
 import { apiFetch, ApiError } from './client'
 
-export interface TokenResponse {
-  access_token: string
-  token_type: string
+export interface User {
+  id: number
+  username: string
+  zone: string
+  created_at: string
 }
 
-export async function login(username: string, password: string): Promise<TokenResponse> {
+export async function login(username: string, password: string): Promise<User> {
   const r = await apiFetch('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
@@ -13,6 +15,19 @@ export async function login(username: string, password: string): Promise<TokenRe
   if (!r.ok) {
     const body = await r.json().catch(() => ({}))
     throw new ApiError(r.status, body.detail ?? 'Login failed.')
+  }
+  return r.json()
+}
+
+export async function logout(): Promise<void> {
+  await apiFetch('/auth/logout', { method: 'POST' })
+}
+
+export async function getMe(): Promise<User> {
+  const r = await apiFetch('/auth/me')
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}))
+    throw new ApiError(r.status, body.detail ?? 'Not authenticated.')
   }
   return r.json()
 }

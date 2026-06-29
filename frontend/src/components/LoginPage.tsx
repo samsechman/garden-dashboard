@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { login } from '../api/auth'
+import { login, type User } from '../api/auth'
 import { ApiError } from '../api/client'
 
 interface Props {
-  onLogin: (token: string) => void
+  onLogin: (user: User) => void
   onRegister: () => void
   prefillUsername?: string
   successMessage?: string
@@ -20,8 +20,8 @@ export default function LoginPage({ onLogin, onRegister, prefillUsername, succes
     setBusy(true)
     setError(null)
     try {
-      const { access_token } = await login(username, password)
-      onLogin(access_token)
+      const user = await login(username, password)
+      onLogin(user)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.')
     } finally {

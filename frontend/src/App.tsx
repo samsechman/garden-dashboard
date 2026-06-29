@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { type User, logout, getMe } from './api/auth'
 import LoginPage from './components/LoginPage'
 import RegisterPage from './components/RegisterPage'
 import SettingsPage from './components/SettingsPage'
@@ -10,24 +11,32 @@ type Page = 'dashboard' | 'garden' | 'settings'
 type AuthView = 'login' | 'register'
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(
-    () => localStorage.getItem('auth_token'),
-  )
+  const [user, setUser] = useState<User | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
   const [page, setPage] = useState<Page>('dashboard')
   const [authView, setAuthView] = useState<AuthView>('login')
   const [registered, setRegistered] = useState<{ username: string } | null>(null)
 
-  function handleLogin(t: string) {
-    localStorage.setItem('auth_token', t)
-    setToken(t)
+  useEffect(() => {
+    getMe()
+      .then(setUser)
+      .catch(() => {})
+      .finally(() => setAuthChecking(false))
+  }, [])
+
+  function handleLogin(loggedInUser: User) {
+    setUser(loggedInUser)
     setPage('dashboard')
     setRegistered(null)
   }
 
-  function handleLogout() {
-    localStorage.removeItem('auth_token')
-    setToken(null)
-    setAuthView('login')
+  async function handleLogout() {
+    try {
+      await logout()
+    } finally {
+      setUser(null)
+      setAuthView('login')
+    }
   }
 
   function handleRegistered(username: string) {
@@ -35,7 +44,17 @@ export default function App() {
     setAuthView('login')
   }
 
-  if (!token) {
+  if (authChecking) {
+    return (
+      <div className="page-center">
+        <div className="card" style={{ textAlign: 'center' }}>
+          Loading…
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) {
     if (authView === 'register') {
       return (
         <RegisterPage
