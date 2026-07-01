@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from ..canvas_collision import check_canvas_collision, suggest_placement_position
 from ..database import get_db
 from ..dependencies.auth import get_current_user
 from ..dependencies.bed import get_user_bed
@@ -51,14 +52,25 @@ def create_bed(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BedResponse:
+    explicit_position = "x_inches" in body.model_fields_set or "y_inches" in body.model_fields_set
+    if explicit_position:
+        x, y = body.x_inches, body.y_inches
+    else:
+        x, y = suggest_placement_position(db, current_user.id, body.width_inches, body.height_inches)
+
+    check_canvas_collision(
+        db, current_user.id,
+        x, y, body.width_inches, body.height_inches, "rectangle",
+    )
+
     bed = Bed(
         user_id=current_user.id,
         name=body.name,
         notes=body.notes,
         width_inches=body.width_inches,
         height_inches=body.height_inches,
-        x_inches=body.x_inches,
-        y_inches=body.y_inches,
+        x_inches=x,
+        y_inches=y,
     )
     db.add(bed)
     db.commit()
@@ -88,6 +100,20 @@ def update_bed(
     current_user: User = Depends(get_current_user),
 ) -> BedResponse:
     bed = get_user_bed(bed_id, current_user, db)
+
+    spatial_fields = {"x_inches", "y_inches", "width_inches", "height_inches"}
+    if spatial_fields & body.model_fields_set:
+        effective_x = body.x_inches if ("x_inches" in body.model_fields_set and body.x_inches is not None) else bed.x_inches
+        effective_y = body.y_inches if ("y_inches" in body.model_fields_set and body.y_inches is not None) else bed.y_inches
+        effective_width = body.width_inches if ("width_inches" in body.model_fields_set and body.width_inches is not None) else bed.width_inches
+        effective_height = body.height_inches if ("height_inches" in body.model_fields_set and body.height_inches is not None) else bed.height_inches
+
+        check_canvas_collision(
+            db, current_user.id,
+            effective_x, effective_y, effective_width, effective_height, "rectangle",
+            exclude_bed_id=bed.id,
+        )
+
     # Use model_fields_set to distinguish "not provided" from "explicitly set to null"
     if "name" in body.model_fields_set and body.name is not None:
         bed.name = body.name

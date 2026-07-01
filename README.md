@@ -576,7 +576,7 @@ Accessing another user's bed returns 404 (not 403) to avoid leaking existence.
 
 **`ContainerResponse`** includes `plant_name` (joined from `plants` table, not a stored column; `null` when the container has no plant). Never includes `user_id`.
 
-Containers are freestanding pots/planters — not tied to any Bed. They have their own `x_inches`/`y_inches` position, intended for a future whole-garden canvas view; there is no bounds or collision checking against beds or other containers yet.
+Containers are freestanding pots/planters — not tied to any Bed. They have their own `x_inches`/`y_inches` position on the whole-garden canvas. Creating or updating a bed or container checks for collisions against every other bed and container the user owns (not just other containers); an overlap returns `409` naming the conflicting entity. If `x_inches`/`y_inches` are omitted on create, a free position is auto-placed instead of defaulting to `(0, 0)`. There is still no bounds check — the canvas itself is unbounded by design.
 
 ### Moisture (`/beds/{bed_id}/moisture`)
 
