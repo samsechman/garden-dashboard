@@ -1,4 +1,5 @@
-import { useState, useRef, type KeyboardEvent } from 'react'
+import { useState, useRef, useEffect, type KeyboardEvent, type MouseEvent } from 'react'
+import interact from 'interactjs'
 import {
   updateBed,
   deleteBed,
@@ -10,6 +11,7 @@ import {
   type Plant,
 } from '../api/garden'
 import { ApiError } from '../api/client'
+import { fitsWithinBounds, shapesOverlap, resizeCorner, type Shape, type ResizeCorner } from '../lib/geometry'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
 
@@ -18,6 +20,26 @@ interface Props {
   plants: Plant[]
   onDelete: () => void
   onRename: (name: string) => void
+}
+
+const SCALE = 4 // pixels per inch
+const HANDLE_SIZE = 8 // px
+const RESIZE_MIN_SIZE = 1 // inches
+
+const HANDLE_CURSORS: Record<ResizeCorner, string> = {
+  tl: 'nwse-resize',
+  tr: 'nesw-resize',
+  bl: 'nesw-resize',
+  br: 'nwse-resize',
+}
+
+const PALETTE = [
+  '#4CAF50', '#2196F3', '#FF9800', '#9C27B0',
+  '#F44336', '#009688', '#795548', '#607D8B',
+]
+
+function colorFor(id: number): string {
+  return PALETTE[id % PALETTE.length]
 }
 
 function todayISO(): string {
@@ -29,73 +51,281 @@ function todayISO(): string {
   ].join('-')
 }
 
-function fmtDate(iso: string): string {
-  const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-}
-
 export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const [placements, setPlacements] = useState<Placement[]>(bed.placements)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Move mode: id of the placement being moved
-  const [moveId, setMoveId] = useState<number | null>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
 
-  // Add mode: the cell the user clicked to add a plant into
-  const [addCell, setAddCell] = useState<{ row: number; col: number } | null>(null)
-  const [addPlantId, setAddPlantId] = useState<string>('')
+  // Selected placement, being edited via the panel below the canvas
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [editX, setEditX] = useState('')
+  const [editY, setEditY] = useState('')
+  const [editW, setEditW] = useState('')
+  const [editH, setEditH] = useState('')
+  const [editShape, setEditShape] = useState<Shape>('rectangle')
+
+  // Add mode: canvas position (in inches) the user clicked to add a plant into
+  const [addClick, setAddClick] = useState<{ x: number; y: number } | null>(null)
+  const [addPlantId, setAddPlantId] = useState('')
   const [addDate, setAddDate] = useState(todayISO)
+  const [addWidth, setAddWidth] = useState('')
+  const [addHeight, setAddHeight] = useState('')
+  const [addShape, setAddShape] = useState<Shape>('rectangle')
 
   // Bed name editing
   const [editingName, setEditingName] = useState(false)
   const [nameValue, setNameValue] = useState(bed.name)
   const nameInputRef = useRef<HTMLInputElement>(null)
 
-  // Grid size: always show at least 1 empty row/col beyond the furthest placement
-  const maxRow = placements.reduce((m, p) => Math.max(m, p.grid_row), -1)
-  const maxCol = placements.reduce((m, p) => Math.max(m, p.grid_col), -1)
-  const rows = Math.max(4, maxRow + 2)
-  const cols = Math.max(6, maxCol + 2)
+  // Drag-to-move: gesture-scoped refs (avoid stale closures inside interact.js listeners)
+  const placementNodeRef = useRef<SVGGElement | null>(null)
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null)
+  const dragDeltaRef = useRef({ dx: 0, dy: 0 })
+  const dragScaleRef = useRef({ scaleX: 1, scaleY: 1 })
 
-  function getPlacement(row: number, col: number): Placement | undefined {
-    return placements.find(p => p.grid_row === row && p.grid_col === col)
+  // Drag-to-resize: one ref set shared across all four corner handles (only one
+  // resize gesture can be active at a time)
+  const handleNodeRefs = {
+    tl: useRef<SVGRectElement | null>(null),
+    tr: useRef<SVGRectElement | null>(null),
+    bl: useRef<SVGRectElement | null>(null),
+    br: useRef<SVGRectElement | null>(null),
   }
+  const resizeStartRef = useRef<{
+    corner: ResizeCorner
+    x: number
+    y: number
+    width: number
+    height: number
+  } | null>(null)
+  const resizeDeltaRef = useRef({ dx: 0, dy: 0 })
+  const resizeScaleRef = useRef({ scaleX: 1, scaleY: 1 })
 
-  function handleCellClick(row: number, col: number) {
-    if (busy) return
-    const occupant = getPlacement(row, col)
-    if (occupant) {
-      // Clicking an occupied cell
-      if (moveId === occupant.id) {
-        setMoveId(null)           // tap again to deselect
-      } else {
-        setMoveId(occupant.id)    // select for move
-        setAddCell(null)
-      }
-    } else {
-      // Clicking an empty cell
-      if (moveId !== null) {
-        doMove(moveId, row, col)  // place the selected plant here
-      } else {
-        setAddCell({ row, col })  // start add flow
-        setMoveId(null)
-      }
+  const selected = selectedId != null ? placements.find(p => p.id === selectedId) : undefined
+
+  const svgWidth = bed.width_inches * SCALE
+  const svgHeight = bed.height_inches * SCALE
+
+  const editXNum = Number(editX)
+  const editYNum = Number(editY)
+  const editWNum = Number(editW)
+  const editHNum = Number(editH)
+  const editDimsValid =
+    Number.isFinite(editXNum) && Number.isFinite(editYNum) && editWNum > 0 && editHNum > 0
+
+  // Kept in sync on every render (via effect, not during render) so interact.js
+  // listeners set up once per selection always read the latest edit values
+  // instead of a stale closure from whenever the effect last ran.
+  const latestEditRef = useRef({ x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape })
+  const placementsRef = useRef(placements)
+  useEffect(() => {
+    latestEditRef.current = { x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape }
+    placementsRef.current = placements
+  })
+
+  let editError: string | null = null
+  if (selected && editDimsValid) {
+    if (!fitsWithinBounds(editXNum, editYNum, editWNum, editHNum, bed.width_inches, bed.height_inches)) {
+      editError = 'Would go outside the bed'
+    } else if (
+      placements.some(
+        p =>
+          p.id !== selectedId &&
+          shapesOverlap(
+            editXNum, editYNum, editWNum, editHNum, editShape,
+            p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
+          ),
+      )
+    ) {
+      editError = 'Would overlap another plant'
     }
   }
+  const canSaveEdit = !!selected && editDimsValid && !editError && !busy
 
-  async function doMove(placementId: number, newRow: number, newCol: number) {
+  const addWNum = Number(addWidth)
+  const addHNum = Number(addHeight)
+  const addDimsValid = addWNum > 0 && addHNum > 0
+
+  let addError: string | null = null
+  if (addClick && addDimsValid) {
+    if (!fitsWithinBounds(addClick.x, addClick.y, addWNum, addHNum, bed.width_inches, bed.height_inches)) {
+      addError = 'Would go outside the bed'
+    } else if (
+      placements.some(p =>
+        shapesOverlap(
+          addClick.x, addClick.y, addWNum, addHNum, addShape,
+          p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
+        ),
+      )
+    ) {
+      addError = 'Would overlap another plant'
+    }
+  }
+  const canAdd = !!addClick && !!addPlantId && !!addDate && addDimsValid && !addError && !busy
+
+  function handleSelectPlacement(id: number) {
+    if (busy) return
+    setAddClick(null)
+    if (selectedId === id) {
+      setSelectedId(null)
+      return
+    }
+    const p = placements.find(pl => pl.id === id)
+    if (!p) return
+    setEditX(String(p.x_inches))
+    setEditY(String(p.y_inches))
+    setEditW(String(p.width_inches))
+    setEditH(String(p.height_inches))
+    setEditShape(p.shape)
+    setSelectedId(id)
+  }
+
+  function handleCanvasClick(e: MouseEvent<SVGSVGElement>) {
+    if (busy) return
+    const svg = svgRef.current
+    if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const scaleX = svgWidth / rect.width
+    const scaleY = svgHeight / rect.height
+    const px = (e.clientX - rect.left) * scaleX
+    const py = (e.clientY - rect.top) * scaleY
+    setSelectedId(null)
+    setAddClick({ x: px / SCALE, y: py / SCALE })
+  }
+
+  function computeScale() {
+    const svg = svgRef.current
+    if (!svg) return { scaleX: 1, scaleY: 1 }
+    const rect = svg.getBoundingClientRect()
+    return { scaleX: svgWidth / rect.width, scaleY: svgHeight / rect.height }
+  }
+
+  // Drag-to-move the selected placement. Only stages values into editX/editY —
+  // never calls the API. Out-of-bounds or overlapping moves are hard-blocked:
+  // the shape simply stops following the cursor rather than snapping elsewhere.
+  useEffect(() => {
+    if (selectedId == null) return
+    const node = placementNodeRef.current
+    if (!node) return
+
+    const interactable = interact(node).draggable({
+      listeners: {
+        start() {
+          dragStartRef.current = { x: latestEditRef.current.x, y: latestEditRef.current.y }
+          dragDeltaRef.current = { dx: 0, dy: 0 }
+          dragScaleRef.current = computeScale()
+        },
+        move(event: { dx: number; dy: number }) {
+          const start = dragStartRef.current
+          if (!start) return
+          dragDeltaRef.current.dx += event.dx
+          dragDeltaRef.current.dy += event.dy
+          const { scaleX, scaleY } = dragScaleRef.current
+          const dxInches = (dragDeltaRef.current.dx * scaleX) / SCALE
+          const dyInches = (dragDeltaRef.current.dy * scaleY) / SCALE
+          const candidateX = start.x + dxInches
+          const candidateY = start.y + dyInches
+          const { width, height, shape } = latestEditRef.current
+          if (!(width > 0) || !(height > 0)) return
+          if (!fitsWithinBounds(candidateX, candidateY, width, height, bed.width_inches, bed.height_inches)) return
+          const overlaps = placementsRef.current.some(
+            p =>
+              p.id !== selectedId &&
+              shapesOverlap(
+                candidateX, candidateY, width, height, shape,
+                p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
+              ),
+          )
+          if (overlaps) return
+          setEditX(String(candidateX))
+          setEditY(String(candidateY))
+        },
+      },
+    })
+
+    return () => {
+      interactable.unset()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId])
+
+  // Drag-to-resize via the four corner handles. Same stage-only, hard-block
+  // behavior as drag-to-move, using resizeCorner to compute the candidate box.
+  useEffect(() => {
+    if (selectedId == null) return
+    const corners: ResizeCorner[] = ['tl', 'tr', 'bl', 'br']
+    const interactables = corners.map(corner => {
+      const node = handleNodeRefs[corner].current
+      if (!node) return null
+      return interact(node).draggable({
+        listeners: {
+          start() {
+            resizeStartRef.current = {
+              corner,
+              x: latestEditRef.current.x,
+              y: latestEditRef.current.y,
+              width: latestEditRef.current.width,
+              height: latestEditRef.current.height,
+            }
+            resizeDeltaRef.current = { dx: 0, dy: 0 }
+            resizeScaleRef.current = computeScale()
+          },
+          move(event: { dx: number; dy: number }) {
+            const start = resizeStartRef.current
+            if (!start || start.corner !== corner) return
+            resizeDeltaRef.current.dx += event.dx
+            resizeDeltaRef.current.dy += event.dy
+            const { scaleX, scaleY } = resizeScaleRef.current
+            const dxInches = (resizeDeltaRef.current.dx * scaleX) / SCALE
+            const dyInches = (resizeDeltaRef.current.dy * scaleY) / SCALE
+            const result = resizeCorner(
+              corner, start.x, start.y, start.width, start.height, dxInches, dyInches, RESIZE_MIN_SIZE,
+            )
+            if (!fitsWithinBounds(result.x, result.y, result.width, result.height, bed.width_inches, bed.height_inches)) {
+              return
+            }
+            const overlaps = placementsRef.current.some(
+              p =>
+                p.id !== selectedId &&
+                shapesOverlap(
+                  result.x, result.y, result.width, result.height, latestEditRef.current.shape,
+                  p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
+                ),
+            )
+            if (overlaps) return
+            setEditX(String(result.x))
+            setEditY(String(result.y))
+            setEditW(String(result.width))
+            setEditH(String(result.height))
+          },
+        },
+      })
+    })
+
+    return () => {
+      interactables.forEach(i => i?.unset())
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId])
+
+  async function handleSaveEdit() {
+    if (selectedId == null || !canSaveEdit) return
     setBusy(true)
     setError(null)
     try {
-      const updated = await updatePlacement(bed.id, placementId, {
-        grid_row: newRow,
-        grid_col: newCol,
+      const updated = await updatePlacement(bed.id, selectedId, {
+        x_inches: editXNum,
+        y_inches: editYNum,
+        width_inches: editWNum,
+        height_inches: editHNum,
+        shape: editShape,
       })
-      setPlacements(ps => ps.map(p => (p.id === placementId ? updated : p)))
-      setMoveId(null)
+      setPlacements(ps => ps.map(p => (p.id === selectedId ? updated : p)))
+      setSelectedId(null)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to move plant.')
+      setError(e instanceof ApiError ? e.message : 'Failed to update plant.')
     } finally {
       setBusy(false)
     }
@@ -108,7 +338,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     try {
       await deletePlacement(bed.id, placementId)
       setPlacements(ps => ps.filter(p => p.id !== placementId))
-      if (moveId === placementId) setMoveId(null)
+      if (selectedId === placementId) setSelectedId(null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to remove plant.')
     } finally {
@@ -116,21 +346,31 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     }
   }
 
+  function resetAddForm() {
+    setAddClick(null)
+    setAddPlantId('')
+    setAddDate(todayISO())
+    setAddWidth('')
+    setAddHeight('')
+    setAddShape('rectangle')
+  }
+
   async function handleAdd() {
-    if (!addCell || !addPlantId || !addDate || busy) return
+    if (!addClick || !canAdd) return
     setBusy(true)
     setError(null)
     try {
       const p = await createPlacement(bed.id, {
         plant_id: Number(addPlantId),
-        grid_row: addCell.row,
-        grid_col: addCell.col,
+        x_inches: addClick.x,
+        y_inches: addClick.y,
+        width_inches: addWNum,
+        height_inches: addHNum,
+        shape: addShape,
         planted_date: addDate,
       })
       setPlacements(ps => [...ps, p])
-      setAddCell(null)
-      setAddPlantId('')
-      setAddDate(todayISO())
+      resetAddForm()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to add plant.')
     } finally {
@@ -188,62 +428,6 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     }
   }
 
-  const movingPlant = moveId !== null ? placements.find(p => p.id === moveId) : null
-
-  const cells = Array.from({ length: rows }, (_, row) =>
-    Array.from({ length: cols }, (_, col) => {
-      const occupant = getPlacement(row, col)
-      const isSelected = occupant?.id === moveId
-      const isMoveTarget = moveId !== null && !occupant
-
-      let cls = 'grid-cell'
-      if (occupant) cls += ' cell-occupied'
-      else cls += ' cell-empty'
-      if (isSelected) cls += ' cell-selected'
-      if (isMoveTarget) cls += ' cell-move-target'
-
-      return (
-        <div
-          key={`${row}-${col}`}
-          className={cls}
-          onClick={() => handleCellClick(row, col)}
-          title={
-            occupant
-              ? `${occupant.plant_name} — planted ${occupant.planted_date}`
-              : `Row ${row + 1}, Col ${col + 1} — click to add`
-          }
-          role="button"
-          tabIndex={0}
-          onKeyDown={e => e.key === 'Enter' && handleCellClick(row, col)}
-          aria-label={
-            occupant
-              ? `${occupant.plant_name}, planted ${occupant.planted_date}`
-              : `Empty cell row ${row + 1} col ${col + 1}`
-          }
-        >
-          {occupant && (
-            <div className="plant-chip">
-              <span className="plant-chip-name">{occupant.plant_name}</span>
-              <span className="plant-chip-date">{fmtDate(occupant.planted_date)}</span>
-              <button
-                className="plant-chip-remove"
-                onClick={e => {
-                  e.stopPropagation()
-                  handleRemove(occupant.id)
-                }}
-                disabled={busy}
-                aria-label={`Remove ${occupant.plant_name}`}
-                title="Remove plant"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-        </div>
-      )
-    }),
-  ).flat()
-
   return (
     <section className="card">
       {/* ── Bed header ─────────────────────────────────────────────── */}
@@ -296,33 +480,121 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
         </p>
       )}
 
-      {/* ── Move-mode banner ───────────────────────────────────────── */}
-      {movingPlant && (
-        <div className="move-banner">
-          <span>
-            Moving <strong>{movingPlant.plant_name}</strong> — click an empty cell to place it
-          </span>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => setMoveId(null)}
-            style={{ fontSize: '.8rem', padding: '.25rem .6rem' }}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
-      {/* ── Grid ───────────────────────────────────────────────────── */}
-      <div className="bed-grid-scroll">
-        <div
-          className="bed-grid"
-          style={{ gridTemplateColumns: `repeat(${cols}, 64px)` }}
-          role="grid"
-          aria-label={`${nameValue} planting grid`}
+      {/* ── Canvas ─────────────────────────────────────────────────── */}
+      <div className="bed-canvas-scroll">
+        <svg
+          ref={svgRef}
+          width={svgWidth}
+          height={svgHeight}
+          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+          className="bed-canvas"
+          onClick={handleCanvasClick}
+          role="img"
+          aria-label={`${nameValue} planting layout, ${bed.width_inches} by ${bed.height_inches} inches`}
         >
-          {cells}
-        </div>
+          <rect
+            x={0}
+            y={0}
+            width={svgWidth}
+            height={svgHeight}
+            fill="var(--gray-50)"
+            stroke="var(--gray-600)"
+            strokeWidth={2}
+          />
+          {placements.map(p => {
+            const isSelected = p.id === selectedId
+            // While selected, render from the live edit state (so drag/resize and
+            // the number inputs track in real time); otherwise from server state.
+            const useEditValues = isSelected && editDimsValid
+            const xInches = useEditValues ? editXNum : p.x_inches
+            const yInches = useEditValues ? editYNum : p.y_inches
+            const widthInches = useEditValues ? editWNum : p.width_inches
+            const heightInches = useEditValues ? editHNum : p.height_inches
+            const shapeToRender = useEditValues ? editShape : p.shape
+            const x = xInches * SCALE
+            const y = yInches * SCALE
+            const w = widthInches * SCALE
+            const h = heightInches * SCALE
+            const cx = x + w / 2
+            const cy = y + h / 2
+            const color = colorFor(p.id)
+            return (
+              <g
+                key={p.id}
+                ref={isSelected ? placementNodeRef : undefined}
+                onClick={e => {
+                  e.stopPropagation()
+                  handleSelectPlacement(p.id)
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.stopPropagation()
+                    handleSelectPlacement(p.id)
+                  }
+                }}
+                aria-label={`${p.plant_name}, planted ${p.planted_date}`}
+                style={{ cursor: isSelected ? 'move' : 'pointer', touchAction: isSelected ? 'none' : undefined }}
+              >
+                {shapeToRender === 'circle' ? (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={(w + h) / 4}
+                    fill={color}
+                    fillOpacity={isSelected ? 1 : 0.75}
+                    stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                    strokeWidth={2}
+                  />
+                ) : (
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    fill={color}
+                    fillOpacity={isSelected ? 1 : 0.75}
+                    stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                    strokeWidth={2}
+                  />
+                )}
+                <text
+                  x={cx}
+                  y={cy}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={10}
+                  fill="#fff"
+                  pointerEvents="none"
+                >
+                  {p.plant_name}
+                </text>
+              </g>
+            )
+          })}
+          {selected &&
+            editDimsValid &&
+            (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
+              const hx = (corner === 'tl' || corner === 'bl' ? editXNum : editXNum + editWNum) * SCALE
+              const hy = (corner === 'tl' || corner === 'tr' ? editYNum : editYNum + editHNum) * SCALE
+              return (
+                <rect
+                  key={corner}
+                  ref={handleNodeRefs[corner]}
+                  x={hx - HANDLE_SIZE / 2}
+                  y={hy - HANDLE_SIZE / 2}
+                  width={HANDLE_SIZE}
+                  height={HANDLE_SIZE}
+                  fill="#fff"
+                  stroke="var(--gray-800)"
+                  strokeWidth={1.5}
+                  style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
+                  onClick={e => e.stopPropagation()}
+                />
+              )
+            })}
+        </svg>
       </div>
 
       {/* ── Moisture widget ────────────────────────────────────────── */}
@@ -342,11 +614,98 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
         </div>
       )}
 
+      {/* ── Edit-placement panel ───────────────────────────────────── */}
+      {selected && (
+        <div className="add-plant-panel">
+          <p className="add-plant-panel-title">Edit {selected.plant_name}</p>
+          <div className="add-plant-row">
+            <label className="field">
+              <span>X (inches)</span>
+              <input
+                type="number"
+                value={editX}
+                onChange={e => setEditX(e.target.value)}
+                min={0}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Y (inches)</span>
+              <input
+                type="number"
+                value={editY}
+                onChange={e => setEditY(e.target.value)}
+                min={0}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Width (inches)</span>
+              <input
+                type="number"
+                value={editW}
+                onChange={e => setEditW(e.target.value)}
+                min={0.01}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Height (inches)</span>
+              <input
+                type="number"
+                value={editH}
+                onChange={e => setEditH(e.target.value)}
+                min={0.01}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Shape</span>
+              <select
+                value={editShape}
+                onChange={e => setEditShape(e.target.value as Shape)}
+                disabled={busy}
+              >
+                <option value="rectangle">Rectangle</option>
+                <option value="circle">Circle</option>
+              </select>
+            </label>
+            <button className="btn-primary" onClick={handleSaveEdit} disabled={!canSaveEdit}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              className="btn-ghost"
+              onClick={() => setSelectedId(null)}
+              disabled={busy}
+              style={{ color: 'var(--gray-600)' }}
+            >
+              Cancel
+            </button>
+            <button
+              className="btn-danger-ghost"
+              onClick={() => handleRemove(selected.id)}
+              disabled={busy}
+            >
+              Remove plant
+            </button>
+          </div>
+          {editError && (
+            <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+              {editError}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* ── Add-plant panel ────────────────────────────────────────── */}
-      {addCell && (
+      {addClick && (
         <div className="add-plant-panel">
           <p className="add-plant-panel-title">
-            Add plant — Row {addCell.row + 1}, Col {addCell.col + 1}
+            Add plant — {addClick.x.toFixed(1)}&quot;, {addClick.y.toFixed(1)}&quot;
           </p>
           <div className="add-plant-row">
             <label className="field">
@@ -366,6 +725,39 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
               </select>
             </label>
             <label className="field">
+              <span>Width (inches)</span>
+              <input
+                type="number"
+                value={addWidth}
+                onChange={e => setAddWidth(e.target.value)}
+                min={0.01}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Height (inches)</span>
+              <input
+                type="number"
+                value={addHeight}
+                onChange={e => setAddHeight(e.target.value)}
+                min={0.01}
+                step="any"
+                disabled={busy}
+              />
+            </label>
+            <label className="field">
+              <span>Shape</span>
+              <select
+                value={addShape}
+                onChange={e => setAddShape(e.target.value as Shape)}
+                disabled={busy}
+              >
+                <option value="rectangle">Rectangle</option>
+                <option value="circle">Circle</option>
+              </select>
+            </label>
+            <label className="field">
               <span>Planted</span>
               <input
                 type="date"
@@ -374,32 +766,30 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
                 disabled={busy}
               />
             </label>
-            <button
-              className="btn-primary"
-              onClick={handleAdd}
-              disabled={busy || !addPlantId || !addDate}
-            >
+            <button className="btn-primary" onClick={handleAdd} disabled={!canAdd}>
               {busy ? 'Adding…' : 'Add Plant'}
             </button>
             <button
               className="btn-ghost"
-              onClick={() => {
-                setAddCell(null)
-                setAddPlantId('')
-              }}
+              onClick={resetAddForm}
               disabled={busy}
               style={{ color: 'var(--gray-600)' }}
             >
               Cancel
             </button>
           </div>
+          {addError && (
+            <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+              {addError}
+            </p>
+          )}
         </div>
       )}
 
       <p className="hint">
         {placements.length === 0
-          ? 'Click any cell to add a plant.'
-          : 'Click a plant to move it, click ✕ to remove it, or click an empty cell to add.'}
+          ? 'Click the canvas to add a plant.'
+          : 'Click a plant to edit or remove it, or click empty space to add.'}
       </p>
     </section>
   )

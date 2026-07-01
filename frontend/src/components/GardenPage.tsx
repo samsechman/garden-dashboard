@@ -24,6 +24,8 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
 
   const [addingBed, setAddingBed] = useState(false)
   const [newBedName, setNewBedName] = useState('')
+  const [newBedWidth, setNewBedWidth] = useState('')
+  const [newBedHeight, setNewBedHeight] = useState('')
   const [creating, setCreating] = useState(false)
 
   useEffect(() => {
@@ -50,15 +52,26 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
     }
   }
 
+  function isValidPositiveNumber(value: string): boolean {
+    const n = Number(value)
+    return value.trim() !== '' && Number.isFinite(n) && n > 0
+  }
+
   async function handleAddBed() {
     const name = newBedName.trim()
-    if (!name) return
+    if (!name || !isValidPositiveNumber(newBedWidth) || !isValidPositiveNumber(newBedHeight)) return
     setCreating(true)
     setError(null)
     try {
-      const bed = await createBed(name)
+      const bed = await createBed({
+        name,
+        width_inches: Number(newBedWidth),
+        height_inches: Number(newBedHeight),
+      })
       setBeds(bs => [...bs, { ...bed, placements: [] }])
       setNewBedName('')
+      setNewBedWidth('')
+      setNewBedHeight('')
       setAddingBed(false)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to create bed.')
@@ -72,6 +85,8 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
     if (e.key === 'Escape') {
       setAddingBed(false)
       setNewBedName('')
+      setNewBedWidth('')
+      setNewBedHeight('')
     }
   }
 
@@ -150,10 +165,41 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
                   disabled={creating}
                 />
               </label>
+              <label className="field">
+                <span>Width (inches)</span>
+                <input
+                  type="number"
+                  value={newBedWidth}
+                  onChange={e => setNewBedWidth(e.target.value)}
+                  onKeyDown={handleAddBedKey}
+                  min={0.01}
+                  step="any"
+                  placeholder="e.g. 48"
+                  disabled={creating}
+                />
+              </label>
+              <label className="field">
+                <span>Height (inches)</span>
+                <input
+                  type="number"
+                  value={newBedHeight}
+                  onChange={e => setNewBedHeight(e.target.value)}
+                  onKeyDown={handleAddBedKey}
+                  min={0.01}
+                  step="any"
+                  placeholder="e.g. 96"
+                  disabled={creating}
+                />
+              </label>
               <button
                 className="btn-primary"
                 onClick={handleAddBed}
-                disabled={creating || !newBedName.trim()}
+                disabled={
+                  creating ||
+                  !newBedName.trim() ||
+                  !isValidPositiveNumber(newBedWidth) ||
+                  !isValidPositiveNumber(newBedHeight)
+                }
               >
                 {creating ? 'Adding…' : 'Add Bed'}
               </button>
@@ -162,6 +208,8 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
                 onClick={() => {
                   setAddingBed(false)
                   setNewBedName('')
+                  setNewBedWidth('')
+                  setNewBedHeight('')
                 }}
                 disabled={creating}
                 style={{ color: 'var(--gray-600)' }}

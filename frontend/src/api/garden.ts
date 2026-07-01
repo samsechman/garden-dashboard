@@ -4,6 +4,10 @@ export interface Bed {
   id: number
   name: string
   notes: string | null
+  width_inches: number
+  height_inches: number
+  x_inches: number
+  y_inches: number
   created_at: string
 }
 
@@ -12,8 +16,11 @@ export interface Placement {
   bed_id: number
   plant_id: number
   plant_name: string
-  grid_row: number
-  grid_col: number
+  x_inches: number
+  y_inches: number
+  width_inches: number
+  height_inches: number
+  shape: 'rectangle' | 'circle'
   planted_date: string
   notes: string | null
   created_at: string
@@ -44,21 +51,35 @@ export async function listBeds(): Promise<Bed[]> {
   return r.json()
 }
 
-export async function createBed(name: string, notes?: string): Promise<Bed> {
+export async function createBed(body: {
+  name: string
+  width_inches: number
+  height_inches: number
+  x_inches?: number
+  y_inches?: number
+  notes?: string
+}): Promise<Bed> {
   const r = await apiFetch('/beds', {
     method: 'POST',
-    body: JSON.stringify({ name, notes }),
+    body: JSON.stringify(body),
   })
   if (!r.ok) {
-    const body = await r.json().catch(() => ({})) as { detail?: string }
-    throw new ApiError(r.status, body.detail ?? 'Failed to create bed.')
+    const b = await r.json().catch(() => ({})) as { detail?: string }
+    throw new ApiError(r.status, b.detail ?? 'Failed to create bed.')
   }
   return r.json()
 }
 
 export async function updateBed(
   id: number,
-  patch: { name?: string; notes?: string },
+  patch: {
+    name?: string
+    notes?: string
+    width_inches?: number
+    height_inches?: number
+    x_inches?: number
+    y_inches?: number
+  },
 ): Promise<Bed> {
   const r = await apiFetch(`/beds/${id}`, {
     method: 'PUT',
@@ -88,8 +109,11 @@ export async function createPlacement(
   bedId: number,
   body: {
     plant_id: number
-    grid_row: number
-    grid_col: number
+    x_inches: number
+    y_inches: number
+    width_inches: number
+    height_inches: number
+    shape: 'rectangle' | 'circle'
     planted_date: string
     notes?: string
   },
@@ -110,8 +134,11 @@ export async function updatePlacement(
   placementId: number,
   body: {
     plant_id?: number
-    grid_row?: number
-    grid_col?: number
+    x_inches?: number
+    y_inches?: number
+    width_inches?: number
+    height_inches?: number
+    shape?: 'rectangle' | 'circle'
     planted_date?: string
     notes?: string
   },
