@@ -13,7 +13,7 @@ import WeatherWidget from './WeatherWidget'
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'settings') => void
+  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
 export default function GardenPage({ onLogout, onNavigate }: Props) {
@@ -118,6 +118,9 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
           <button className="btn-ghost" onClick={() => onNavigate('dashboard')}>
             Dashboard
+          </button>
+          <button className="btn-ghost" onClick={() => onNavigate('garden-map')}>
+            Garden Map
           </button>
           <button className="btn-ghost" onClick={() => onNavigate('settings')}>
             Settings

@@ -4,7 +4,7 @@ import { ApiError } from '../api/client'
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'settings') => void
+  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
 export default function SettingsPage({ onLogout, onNavigate }: Props) {
@@ -73,6 +73,7 @@ export default function SettingsPage({ onLogout, onNavigate }: Props) {
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
           <button className="btn-ghost" onClick={() => onNavigate('dashboard')}>Dashboard</button>
           <button className="btn-ghost" onClick={() => onNavigate('garden')}>Garden</button>
+          <button className="btn-ghost" onClick={() => onNavigate('garden-map')}>Garden Map</button>
           <button className="btn-ghost" onClick={onLogout}>Sign out</button>
         </nav>
       </header>

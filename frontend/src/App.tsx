@@ -4,10 +4,11 @@ import LoginPage from './components/LoginPage'
 import RegisterPage from './components/RegisterPage'
 import SettingsPage from './components/SettingsPage'
 import GardenPage from './components/GardenPage'
+import GardenMapPage from './components/GardenMapPage'
 import DashboardPage from './components/DashboardPage'
 import './App.css'
 
-type Page = 'dashboard' | 'garden' | 'settings'
+type Page = 'dashboard' | 'garden' | 'garden-map' | 'settings'
 type AuthView = 'login' | 'register'
 
 export default function App() {
@@ -79,6 +80,10 @@ export default function App() {
 
   if (page === 'garden') {
     return <GardenPage onLogout={handleLogout} onNavigate={setPage} />
+  }
+
+  if (page === 'garden-map') {
+    return <GardenMapPage onLogout={handleLogout} onNavigate={setPage} />
   }
 
   return <DashboardPage onLogout={handleLogout} onNavigate={setPage} />
