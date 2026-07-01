@@ -205,7 +205,7 @@ class TestDashboardBeds:
         tomato_id = _plant_id(headers, "Tomatoes")
         basil_id = _plant_id(headers, "Basil")
         _add_placement(headers, bed_id, tomato_id, x_inches=0.0, y_inches=0.0)
-        _add_placement(headers, bed_id, basil_id, x_inches=0.0, y_inches=1.0)
+        _add_placement(headers, bed_id, basil_id, x_inches=24.0, y_inches=0.0)
 
         r = _dashboard(headers)
         placements = r.json()["beds"][0]["placements"]

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..dependencies.auth import get_current_user
 from ..dependencies.bed import get_user_bed
+from ..geometry import fits_within_bounds, shapes_overlap
 from ..models.bed import Bed
 from ..models.plant import Plant
 from ..models.plant_placement import PlantPlacement
@@ -135,6 +136,26 @@ def create_placement(
     if plant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plant not found.")
 
+    if not fits_within_bounds(
+        body.x_inches, body.y_inches, body.width_inches, body.height_inches,
+        bed.width_inches, bed.height_inches,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Placement extends outside the bed's boundaries.",
+        )
+
+    existing = db.query(PlantPlacement).filter(PlantPlacement.bed_id == bed.id).all()
+    for other in existing:
+        if shapes_overlap(
+            body.x_inches, body.y_inches, body.width_inches, body.height_inches, body.shape,
+            other.x_inches, other.y_inches, other.width_inches, other.height_inches, other.shape,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Placement overlaps with an existing plant in this bed.",
+            )
+
     placement = PlantPlacement(
         bed_id=bed.id,
         plant_id=body.plant_id,
@@ -176,7 +197,7 @@ def update_placement(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> PlacementResponse:
-    get_user_bed(bed_id, current_user, db)
+    bed = get_user_bed(bed_id, current_user, db)
 
     placement = db.get(PlantPlacement, placement_id)
     if placement is None or placement.bed_id != bed_id:
@@ -187,6 +208,40 @@ def update_placement(
         if plant is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plant not found.")
         placement.plant_id = body.plant_id
+
+    spatial_fields = {"x_inches", "y_inches", "width_inches", "height_inches", "shape"}
+    changing_position = bool(spatial_fields & body.model_fields_set)
+
+    if changing_position:
+        effective_x = body.x_inches if ("x_inches" in body.model_fields_set and body.x_inches is not None) else placement.x_inches
+        effective_y = body.y_inches if ("y_inches" in body.model_fields_set and body.y_inches is not None) else placement.y_inches
+        effective_width = body.width_inches if ("width_inches" in body.model_fields_set and body.width_inches is not None) else placement.width_inches
+        effective_height = body.height_inches if ("height_inches" in body.model_fields_set and body.height_inches is not None) else placement.height_inches
+        effective_shape = body.shape if ("shape" in body.model_fields_set and body.shape is not None) else placement.shape
+
+        if not fits_within_bounds(
+            effective_x, effective_y, effective_width, effective_height,
+            bed.width_inches, bed.height_inches,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Placement extends outside the bed's boundaries.",
+            )
+
+        others = (
+            db.query(PlantPlacement)
+            .filter(PlantPlacement.bed_id == bed_id, PlantPlacement.id != placement_id)
+            .all()
+        )
+        for other in others:
+            if shapes_overlap(
+                effective_x, effective_y, effective_width, effective_height, effective_shape,
+                other.x_inches, other.y_inches, other.width_inches, other.height_inches, other.shape,
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Placement overlaps with an existing plant in this bed.",
+                )
 
     if "x_inches" in body.model_fields_set and body.x_inches is not None:
         placement.x_inches = body.x_inches

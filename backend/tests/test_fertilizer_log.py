@@ -302,12 +302,12 @@ class TestList:
         assert log["notes"] == "Test note"
 
     def test_logs_isolated_per_placement(self):
-        # Create a second placement (different cell) and add a log to it
+        # Create a second placement (different spot) and add a log to it
         r = client.post(
             f"/beds/{self.bid}/placements",
             json={
                 "plant_id": _plant_id(self.h, "Spinach"),
-                "x_inches": 0.0, "y_inches": 0.0,
+                "x_inches": 24.0, "y_inches": 0.0,
                 "width_inches": 12.0, "height_inches": 12.0,
                 "planted_date": "2026-01-01",
             },
@@ -353,12 +353,12 @@ class TestDelete:
         assert r.status_code == 404
 
     def test_delete_log_from_wrong_placement_is_404(self):
-        # Create a second placement (different cell) and a log for it; try to delete via first
+        # Create a second placement (different spot) and a log for it; try to delete via first
         r = client.post(
             f"/beds/{self.bid}/placements",
             json={
                 "plant_id": _plant_id(self.h, "Spinach"),
-                "x_inches": 0.0, "y_inches": 0.0,
+                "x_inches": 24.0, "y_inches": 0.0,
                 "width_inches": 12.0, "height_inches": 12.0,
                 "planted_date": "2026-01-01",
             },

@@ -22,6 +22,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 from app.models.plant import Plant
+from app.models.plant_placement import PlantPlacement
 from app.seed.plants import seed_plants
 
 _TEST_ENGINE = create_engine(
@@ -514,6 +515,59 @@ class TestCreatePlacement:
         )
         assert r.status_code == 422
 
+    def test_overlapping_placement_returns_409(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token).json()["id"]
+        _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0)
+        r = _create_placement(token, bed_id, plant_id, x_inches=5.0, y_inches=5.0)
+        assert r.status_code == 409
+        assert "overlap" in r.json()["detail"].lower()
+
+    def test_non_overlapping_placements_succeed(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token).json()["id"]
+        r1 = _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0)
+        r2 = _create_placement(token, bed_id, plant_id, x_inches=24.0, y_inches=0.0)
+        assert r1.status_code == 201
+        assert r2.status_code == 201
+
+    def test_touching_edges_does_not_count_as_overlap(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token).json()["id"]
+        r1 = _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0, width_inches=12.0)
+        r2 = _create_placement(token, bed_id, plant_id, x_inches=12.0, y_inches=0.0, width_inches=12.0)
+        assert r1.status_code == 201
+        assert r2.status_code == 201
+
+    def test_circle_overlapping_rectangle_returns_409(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token).json()["id"]
+        _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0, width_inches=12.0, height_inches=12.0, shape="rectangle")
+        r = _create_placement(token, bed_id, plant_id, x_inches=8.0, y_inches=8.0, width_inches=12.0, height_inches=12.0, shape="circle")
+        assert r.status_code == 409
+
+    def test_placement_outside_bed_bounds_returns_409(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token, width_inches=10.0, height_inches=10.0).json()["id"]
+        r = _create_placement(token, bed_id, plant_id)
+        assert r.status_code == 409
+        assert "boundaries" in r.json()["detail"].lower()
+
+    def test_same_position_different_beds_still_ok(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed1 = _create_bed(token, "Bed 1").json()["id"]
+        bed2 = _create_bed(token, "Bed 2").json()["id"]
+        r1 = _create_placement(token, bed1, plant_id, x_inches=0.0, y_inches=0.0)
+        r2 = _create_placement(token, bed2, plant_id, x_inches=0.0, y_inches=0.0)
+        assert r1.status_code == 201
+        assert r2.status_code == 201
+
 
 # ── Placement List ────────────────────────────────────────────────────────────
 
@@ -530,7 +584,7 @@ class TestListPlacements:
         plant_id = _seed_plant_id()
         bed_id = _create_bed(token).json()["id"]
         _create_placement(token, bed_id, plant_id, x_inches=0.0, y_inches=0.0)
-        _create_placement(token, bed_id, plant_id, x_inches=1.0, y_inches=1.0)
+        _create_placement(token, bed_id, plant_id, x_inches=24.0, y_inches=0.0)
         r = client.get(f"/beds/{bed_id}/placements", **_auth(token))
         assert r.status_code == 200
         assert len(r.json()) == 2
@@ -659,6 +713,59 @@ class TestUpdatePlacement:
             **_auth(token),
         )
         assert r.status_code == 422
+
+    def test_update_into_overlap_returns_409(self):
+        token, bed_id, pid, plant_id = self._setup()
+        pid2 = _create_placement(token, bed_id, plant_id, x_inches=24.0, y_inches=0.0).json()["id"]
+        r = client.put(
+            f"/beds/{bed_id}/placements/{pid2}",
+            json={"x_inches": 5.0, "y_inches": 5.0},
+            **_auth(token),
+        )
+        assert r.status_code == 409
+
+    def test_update_unrelated_field_does_not_trigger_spatial_check(self):
+        token, bed_id, pid, plant_id = self._setup()  # placement at (0,0,12,12)
+
+        # Simulate legacy overlapping data by inserting a second placement
+        # directly via the DB session, bypassing create_placement's own check.
+        db = _TestingSession()
+        try:
+            legacy = PlantPlacement(
+                bed_id=bed_id,
+                plant_id=plant_id,
+                x_inches=0.0,
+                y_inches=0.0,
+                width_inches=12.0,
+                height_inches=12.0,
+                shape="rectangle",
+                planted_date=date.today(),
+            )
+            db.add(legacy)
+            db.commit()
+        finally:
+            db.close()
+
+        r = client.put(
+            f"/beds/{bed_id}/placements/{pid}",
+            json={"notes": "Legacy overlap, unrelated update"},
+            **_auth(token),
+        )
+        assert r.status_code == 200
+
+    def test_update_position_into_bed_bounds_violation_returns_409(self):
+        token = _register_and_login("alice")
+        plant_id = _seed_plant_id()
+        bed_id = _create_bed(token, width_inches=20.0, height_inches=20.0).json()["id"]
+        pid = _create_placement(
+            token, bed_id, plant_id, x_inches=0.0, y_inches=0.0, width_inches=12.0, height_inches=12.0
+        ).json()["id"]
+        r = client.put(
+            f"/beds/{bed_id}/placements/{pid}",
+            json={"width_inches": 25.0},
+            **_auth(token),
+        )
+        assert r.status_code == 409
 
 
 # ── Placement Delete ──────────────────────────────────────────────────────────
