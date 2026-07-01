@@ -18,6 +18,7 @@ from .startup import check_production_https
 from .middleware.csrf import CSRFMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
 from .routers import auth as auth_router
+from .routers import containers as containers_router
 from .routers import garden as garden_router
 from .routers import moisture as moisture_router
 from .routers import plants as plants_router
@@ -126,6 +127,7 @@ app.include_router(auth_router.router)
 app.include_router(settings_router.router)
 app.include_router(plants_router.router)
 app.include_router(garden_router.router)
+app.include_router(containers_router.router)
 app.include_router(moisture_router.router)
 app.include_router(fertilizer_log_router.router)
 app.include_router(weather_router.router)

@@ -561,6 +561,23 @@ Accessing another user's bed returns 404 (not 403) to avoid leaking existence.
 
 **`PlacementResponse`** includes `plant_name` (joined from `plants` table, not a stored column).
 
+### Containers (`/containers`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `/containers` | Yes | `ContainerCreate` | `201 ContainerResponse` |
+| `GET` | `/containers` | Yes | — | `200 list[ContainerResponse]` |
+| `PUT` | `/containers/{container_id}` | Yes | `ContainerUpdate` | `200 ContainerResponse` |
+| `DELETE` | `/containers/{container_id}` | Yes | — | `204` |
+
+**`ContainerCreate`**: `{name: str (1–200 chars, trimmed), plant_id?: int (>0), planted_date?: date, shape: "rectangle"|"circle", x_inches: float (≥0), y_inches: float (≥0), width_inches: float (>0), height_inches: float (>0), notes?: str (max 2000)}`. `planted_date` requires `plant_id` — setting a date without a plant returns 422.
+
+**`ContainerUpdate`**: same fields, all optional. `plant_id: null` removes the plant from the container; `planted_date: null` clears the planting date. The same plant/date consistency rule applies after the update is applied.
+
+**`ContainerResponse`** includes `plant_name` (joined from `plants` table, not a stored column; `null` when the container has no plant). Never includes `user_id`.
+
+Containers are freestanding pots/planters — not tied to any Bed. They have their own `x_inches`/`y_inches` position, intended for a future whole-garden canvas view; there is no bounds or collision checking against beds or other containers yet.
+
 ### Moisture (`/beds/{bed_id}/moisture`)
 
 | Method | Path | Auth | Request body | Response |
