@@ -633,9 +633,13 @@ Containers are freestanding pots/planters — not tied to any Bed. They have the
 |--------|------|------|----------|
 | `GET` | `/weather` | Yes | `200 WeatherResponse` |
 
-**`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, cached_at: datetime|null}`.
+**`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, heat_alert: bool, heat_threshold_f: float, cached_at: datetime|null}`.
 
-`frost_alert` is `true` if `current.temp_f <= frost_threshold_f` OR any of the next 3 forecast days has `frost_risk: true`.
+**`ForecastDay`**: `{date: str, min_f: float, max_f: float, description: str, icon: str, frost_risk: bool, heat_risk: bool, precip_mm: float, pop: float}`. `precip_mm` is the day's actual precipitation in mm (0.0 on dry days); `pop` is OWM's probability of precipitation (0.0–1.0).
+
+`frost_alert` is `true` if `current.temp_f <= frost_threshold_f` OR any of the next 3 forecast days has `frost_risk: true` (`frost_risk` is `min_f < frost_threshold_f`).
+
+`heat_alert` is the mirror image: `true` if `current.temp_f >= heat_threshold_f` OR any of the next 3 forecast days has `heat_risk: true` (`heat_risk` is `max_f >= heat_threshold_f`).
 
 The endpoint never returns an HTTP error for weather failures — it always returns 200 with `available: false` and a `reason`.
 
@@ -879,7 +883,7 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_fertilizer_log.py` | Create/list/delete logs, ownership chain (bed → placement → log) |
 | `test_recommendations.py` | All four rule functions (watering/frost/fertilizer/zone), service aggregation |
 | `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
-| `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert logic, cache hit/miss/invalidation, user key priority over server key |
+| `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert + heat_alert logic, OWM JSON parsing (heat_risk, precip_mm/pop incl. missing-key defaults), cache hit/miss/invalidation, user key priority over server key |
 | `test_heat.py` | `heat_threshold_f` per zone tier (3–11), "3a"/"3b" map to same threshold, default on parse failure |
 | `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
 | `test_models.py` | ORM model field integrity |

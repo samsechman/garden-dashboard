@@ -19,8 +19,9 @@ Covers:
 - PATCH /settings updates location correctly
 - PATCH /settings clears location when sent as empty string
 """
+import asyncio
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,8 +37,11 @@ from app.schemas.weather import (
     ForecastDay,
     WeatherResponse,
 )
+from app.signing import RequestSigner
 from app.weather.cache import get_weather_cache
 from app.weather.frost import frost_threshold_f
+from app.weather.heat import heat_threshold_f
+from app.weather.owm import fetch_weather
 
 # ── Test database setup ───────────────────────────────────────────────────────
 
@@ -94,6 +98,8 @@ def _make_weather_response(
     temp_f: float = 65.0,
     frost_alert: bool = False,
     threshold: float = 36.0,
+    heat_alert: bool = False,
+    heat_threshold: float = 88.0,
     location_name: str = "Westborough, US",
 ) -> WeatherResponse:
     """Return a realistic WeatherResponse for use in mocks."""
@@ -115,11 +121,16 @@ def _make_weather_response(
                 description="Sunny",
                 icon="01d",
                 frost_risk=False,
+                heat_risk=False,
+                precip_mm=0.0,
+                pop=0.0,
             )
             for i in range(7)
         ],
         frost_alert=frost_alert,
         frost_threshold_f=threshold,
+        heat_alert=heat_alert,
+        heat_threshold_f=heat_threshold,
         cached_at=datetime.now(timezone.utc),
     )
 
@@ -187,6 +198,8 @@ class TestWeatherUnavailable:
         assert "reason" in body
         assert "frost_threshold_f" in body
         assert "frost_alert" in body
+        assert "heat_threshold_f" in body
+        assert "heat_alert" in body
         assert "forecast" in body
         assert body["forecast"] == []
 
@@ -251,6 +264,30 @@ class TestWeatherSuccess:
         assert "frost_risk" in day
         assert isinstance(day["frost_risk"], bool)
 
+    def test_forecast_day_has_heat_risk_field(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, "Westborough, MA")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            r = client.get("/weather", **_auth(token))
+        day = r.json()["forecast"][0]
+        assert "heat_risk" in day
+        assert isinstance(day["heat_risk"], bool)
+
+    def test_forecast_day_has_precip_and_pop_fields(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, "Westborough, MA")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            r = client.get("/weather", **_auth(token))
+        day = r.json()["forecast"][0]
+        assert "precip_mm" in day
+        assert "pop" in day
+        assert isinstance(day["precip_mm"], float)
+        assert isinstance(day["pop"], float)
+
 
 # ── Frost alert logic ─────────────────────────────────────────────────────────
 
@@ -282,6 +319,38 @@ class TestFrostAlert:
             mock_fetch.return_value = _make_weather_response(threshold=36.0)
             r = client.get("/weather", **_auth(token))
         assert r.json()["frost_threshold_f"] == 36.0
+
+
+# ── Heat alert logic ──────────────────────────────────────────────────────────
+
+class TestHeatAlert:
+    def test_heat_alert_true_when_current_temp_at_threshold(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, "Westborough, MA")
+        # Zone 6a heat threshold = 88 °F; current = 88 → should alert
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response(temp_f=88.0, heat_alert=True)
+            r = client.get("/weather", **_auth(token))
+        assert r.json()["heat_alert"] is True
+
+    def test_heat_alert_false_when_temps_well_below_threshold(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, "Westborough, MA")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response(temp_f=65.0, heat_alert=False)
+            r = client.get("/weather", **_auth(token))
+        assert r.json()["heat_alert"] is False
+
+    def test_heat_threshold_for_zone_6a_is_88(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, "Westborough, MA")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response(heat_threshold=88.0)
+            r = client.get("/weather", **_auth(token))
+        assert r.json()["heat_threshold_f"] == 88.0
 
 
 # ── Frost threshold unit tests ────────────────────────────────────────────────
@@ -442,3 +511,134 @@ class TestSettingsLocation:
         client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token_a))
         r_b = client.get("/settings", **_auth(token_b))
         assert r_b.json()["location"] is None
+
+
+# ── OWM JSON parsing (fetch_weather directly) ─────────────────────────────────
+#
+# These exercise the real OWM-response parsing in fetch_weather by mocking the
+# httpx client, rather than mocking fetch_weather itself as the tests above do.
+
+_GEO_JSON = [{"lat": 42.27, "lon": -71.62, "name": "Westborough", "country": "US"}]
+
+# A fixed timestamp (2026-07-01 UTC) reused for every synthetic forecast day.
+_DAY_TS = int(datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp())
+
+
+def _make_day(min_f: float, max_f: float, **extra) -> dict:
+    """Build one OWM 'daily' entry; extra keys (rain/pop) merge in verbatim."""
+    day = {
+        "dt": _DAY_TS,
+        "temp": {"min": min_f, "max": max_f},
+        "weather": [{"description": "clear sky", "icon": "01d"}],
+    }
+    day.update(extra)
+    return day
+
+
+def _make_onecall_json(current_temp: float, daily: list[dict]) -> dict:
+    return {
+        "current": {
+            "temp": current_temp,
+            "feels_like": current_temp - 2.0,
+            "humidity": 55,
+            "weather": [{"description": "clear sky", "icon": "01d"}],
+        },
+        "daily": daily,
+    }
+
+
+def _fake_response(json_data):
+    resp = MagicMock()
+    resp.raise_for_status = MagicMock()
+    resp.json = MagicMock(return_value=json_data)
+    return resp
+
+
+class _FakeAsyncClient:
+    """Minimal async-context httpx.AsyncClient replacement returning canned responses in order."""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get(self, *args, **kwargs):
+        return self._responses.pop(0)
+
+
+def _run_fetch(zone: str, onecall_json: dict) -> WeatherResponse:
+    """Call fetch_weather with the geocode + onecall responses mocked out."""
+    responses = [_fake_response(_GEO_JSON), _fake_response(onecall_json)]
+    signer = RequestSigner(key_id="test", secret="test-secret")
+    with patch(
+        "app.weather.owm.httpx.AsyncClient",
+        return_value=_FakeAsyncClient(responses),
+    ):
+        return asyncio.run(fetch_weather("fake-key", "Westborough, MA", zone, signer))
+
+
+class TestOWMForecastParsing:
+    def test_heat_risk_true_when_max_at_or_above_threshold(self):
+        # Zone 6a heat threshold = 88 °F; a 95 °F high should flag heat_risk.
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 95.0)])
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].heat_risk is True
+
+    def test_heat_risk_false_when_max_below_threshold(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0)])
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].heat_risk is False
+
+    def test_heat_risk_true_exactly_at_threshold(self):
+        # max_f >= threshold, so exactly 88.0 in zone 6a is a risk.
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 88.0)])
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].heat_risk is True
+
+    def test_precip_mm_parsed_from_rain(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0, rain=12.5)])
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].precip_mm == 12.5
+
+    def test_precip_mm_defaults_zero_when_rain_missing(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0)])  # no "rain" key
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].precip_mm == 0.0
+
+    def test_pop_parsed_from_owm(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0, pop=0.65)])
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].pop == 0.65
+
+    def test_pop_defaults_zero_when_missing(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0)])  # no "pop" key
+        result = _run_fetch("6a", oc)
+        assert result.forecast[0].pop == 0.0
+
+
+class TestOWMHeatAlert:
+    def test_heat_alert_true_when_current_temp_at_threshold(self):
+        # Current temp 88 °F == zone 6a threshold → alert even with mild forecast.
+        oc = _make_onecall_json(88.0, [_make_day(60.0, 80.0)])
+        result = _run_fetch("6a", oc)
+        assert result.heat_alert is True
+
+    def test_heat_alert_true_when_forecast_day_hot(self):
+        # Current temp mild, but a hot day within the next 3 → alert.
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0), _make_day(65.0, 96.0)])
+        result = _run_fetch("6a", oc)
+        assert result.heat_alert is True
+
+    def test_heat_alert_false_when_all_temps_below_threshold(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0), _make_day(62.0, 82.0)])
+        result = _run_fetch("6a", oc)
+        assert result.heat_alert is False
+
+    def test_heat_threshold_included_in_response(self):
+        oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0)])
+        result = _run_fetch("6a", oc)
+        assert result.heat_threshold_f == heat_threshold_f("6a")

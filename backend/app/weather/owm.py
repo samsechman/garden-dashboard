@@ -17,6 +17,7 @@ import httpx
 from ..schemas.weather import CurrentConditions, ForecastDay, WeatherResponse
 from ..signing import RequestSigner
 from .frost import frost_threshold_f
+from .heat import heat_threshold_f
 
 _log = logging.getLogger("garden")
 
@@ -75,6 +76,7 @@ async def fetch_weather(
         oc = oc_resp.json()
 
     threshold = frost_threshold_f(zone)
+    heat_threshold = heat_threshold_f(zone)
 
     # ── Parse current conditions ───────────────────────────────────────────
     curr = oc["current"]
@@ -99,6 +101,10 @@ async def fetch_weather(
             description=day["weather"][0]["description"].capitalize(),
             icon=day["weather"][0]["icon"],
             frost_risk=min_f < threshold,
+            heat_risk=max_f >= heat_threshold,
+            # "rain" is in mm and absent on dry days; "pop" is 0.0–1.0.
+            precip_mm=day.get("rain", 0.0),
+            pop=day.get("pop", 0.0),
         ))
 
     # Frost alert fires if current temp is at/below threshold or any of the
@@ -108,6 +114,13 @@ async def fetch_weather(
         or any(d.frost_risk for d in forecast[:3])
     )
 
+    # Heat alert fires if current temp is at/above the heat threshold or any of
+    # the next 3 forecast days have a maximum at/above the heat threshold.
+    heat_alert = (
+        current.temp_f >= heat_threshold
+        or any(d.heat_risk for d in forecast[:3])
+    )
+
     return WeatherResponse(
         available=True,
         location_name=display_name,
@@ -115,5 +128,7 @@ async def fetch_weather(
         forecast=forecast,
         frost_alert=frost_alert,
         frost_threshold_f=threshold,
+        heat_alert=heat_alert,
+        heat_threshold_f=heat_threshold,
         cached_at=datetime.now(timezone.utc),
     )

@@ -19,6 +19,9 @@ class ForecastDay(BaseModel):
     description: str
     icon: str
     frost_risk: bool
+    heat_risk: bool
+    precip_mm: float = 0.0  # actual precipitation in mm (0.0 on dry days)
+    pop: float = 0.0        # probability of precipitation, 0.0–1.0, from OWM
 
 
 class WeatherResponse(BaseModel):
@@ -30,4 +33,6 @@ class WeatherResponse(BaseModel):
     forecast: list[ForecastDay] = []
     frost_alert: bool = False
     frost_threshold_f: float = 32.0
+    heat_alert: bool = False
+    heat_threshold_f: float = 90.0
     cached_at: Optional[datetime] = None

@@ -142,6 +142,7 @@ def _forecast_day(
     min_f: float = 50.0,
     max_f: float = 70.0,
     frost_risk: bool = False,
+    heat_risk: bool = False,
 ) -> ForecastDay:
     return ForecastDay(
         date=date_str,
@@ -150,6 +151,7 @@ def _forecast_day(
         description=description,
         icon="01d",
         frost_risk=frost_risk,
+        heat_risk=heat_risk,
     )
 
 
@@ -592,6 +594,7 @@ class TestRecommendationsEndpoint:
                     description="Light rain",
                     icon="10d",
                     frost_risk=False,
+                    heat_risk=False,
                 )
             ] + [
                 ForecastDay(
@@ -601,6 +604,7 @@ class TestRecommendationsEndpoint:
                     description="Clear sky",
                     icon="01d",
                     frost_risk=False,
+                    heat_risk=False,
                 )
                 for i in range(6)
             ],
@@ -638,6 +642,7 @@ class TestRecommendationsEndpoint:
                     description="Clear sky",
                     icon="01d",
                     frost_risk=True,
+                    heat_risk=False,
                 )
             ] + [
                 ForecastDay(
@@ -647,6 +652,7 @@ class TestRecommendationsEndpoint:
                     description="Clear sky",
                     icon="01d",
                     frost_risk=False,
+                    heat_risk=False,
                 )
                 for i in range(6)
             ],
@@ -686,6 +692,7 @@ class TestRecommendationsEndpoint:
                     description="Clear sky",
                     icon="01d",
                     frost_risk=True,
+                    heat_risk=False,
                 )
             ],
             frost_alert=True,
