@@ -157,6 +157,7 @@ garden-dashboard/
 │   │   │   ├── plant.py             # Plant ORM model (seed catalog)
 │   │   │   ├── plant_placement.py   # PlantPlacement ORM model (CAD inches position)
 │   │   │   ├── moisture_reading.py  # MoistureReading ORM model
+│   │   │   ├── rainfall_log.py      # RainfallLog ORM model
 │   │   │   └── fertilizer_log.py    # FertilizerLog ORM model
 │   │   │
 │   │   ├── schemas/
@@ -189,7 +190,8 @@ garden-dashboard/
 │   │   │   ├── service.py           # Key resolution, cache lookup, OWM dispatch
 │   │   │   ├── owm.py               # httpx client: geocoding → One Call 3.0 → WeatherResponse
 │   │   │   ├── cache.py             # Thread-safe WeatherCache (dict, 1 h TTL)
-│   │   │   └── frost.py             # Zone-number → frost alert threshold °F lookup table
+│   │   │   ├── frost.py             # Zone-number → frost alert threshold °F lookup table
+│   │   │   └── heat.py              # Zone-number → heat stress alert threshold °F lookup table
 │   │   │
 │   │   ├── sensors/
 │   │   │   ├── base.py              # MoistureSensor ABC (read() + source_name)
@@ -204,7 +206,8 @@ garden-dashboard/
 │   │   └── versions/
 │   │       ├── 19aacb750444_initial_schema.py       # Adds moisture_readings.source column
 │   │       ├── a1e374062d82_add_user_location.py    # Adds users.location column
-│   │       └── 694107b5b327_add_plant_frost_sensitive.py  # Adds plants.frost_sensitive column
+│   │       ├── 694107b5b327_add_plant_frost_sensitive.py  # Adds plants.frost_sensitive column
+│   │       └── 4db54b5f92e1_add_heat_sensitive_to_plants_and_.py  # Adds plants.heat_sensitive + rainfall_logs table
 │   │
 │   ├── tests/
 │   │   ├── conftest.py              # Sets ENV/SECRET_KEY/JWT_SECRET_KEY/etc before any import
@@ -220,6 +223,7 @@ garden-dashboard/
 │   │   ├── test_recommendations.py  # Recommendation engine rules and service
 │   │   ├── test_dashboard.py        # Dashboard aggregation
 │   │   ├── test_weather.py          # OWM integration, cache, frost, key priority
+│   │   ├── test_heat.py             # Zone-number → heat stress alert threshold lookup
 │   │   ├── test_settings.py         # Settings read/patch, zone/location/api_key
 │   │   └── test_models.py           # ORM model integrity checks
 │   │
@@ -405,10 +409,11 @@ fertilizer_interval_days INTEGER NOT NULL  -- 0 when fertilizer_type="none"
 zone_min                VARCHAR(10) NOT NULL  -- USDA zone string e.g. "3a"
 zone_max                VARCHAR(10) NOT NULL
 frost_sensitive         BOOLEAN NOT NULL DEFAULT FALSE  -- killed/damaged by frost in growing season
+heat_sensitive          BOOLEAN NOT NULL DEFAULT FALSE  -- vulnerable to heat stress during hot spells
 notes                   TEXT NOT NULL DEFAULT ''
 ```
 
-The seed catalog is 30 plants spanning zones 3a–11b. `frost_sensitive=True` for plants like tomatoes, peppers, basil, cucumbers, summer squash. `frost_sensitive=False` for cool-season plants like spinach, lettuce, carrots, peas.
+The seed catalog is 30 plants spanning zones 3a–11b. `frost_sensitive=True` for plants like tomatoes, peppers, basil, cucumbers, summer squash. `frost_sensitive=False` for cool-season plants like spinach, lettuce, carrots, peas. `heat_sensitive=True` for cool-season plants that bolt or stress in heat (e.g. lettuce, spinach, peas); `heat_sensitive=False` for heat-tolerant plants.
 
 ### `plant_placements`
 
@@ -438,6 +443,17 @@ created_at   DATETIME NOT NULL
 ```
 
 `read_at` is validated by `MoistureCreate` to not be more than 5 minutes in the future.
+
+### `rainfall_logs`
+
+```
+id           INTEGER  PK
+bed_id       INTEGER  FK→beds.id  ON DELETE CASCADE  NOT NULL  INDEX
+rainfall_in  FLOAT    NOT NULL   -- rainfall amount in inches
+source       VARCHAR(50) NOT NULL DEFAULT 'manual'  -- "manual" or weather source identifier
+logged_at    DATETIME NOT NULL   -- date/time the rainfall occurred
+created_at   DATETIME NOT NULL
+```
 
 ### `fertilizer_logs`
 
@@ -482,6 +498,7 @@ Bed   1──* PlantPlacement
 Plant *──* PlantPlacement   (many beds can contain the same plant species)
 Plant 0──* Container        (optional; a container may be empty)
 PlantPlacement 1──* MoistureReading  (via Bed, one reading per bed not per plant)
+Bed   1──* RainfallLog        (one rainfall log per bed, not per plant)
 PlantPlacement 1──* FertilizerLog
 ```
 
@@ -495,6 +512,7 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 | `a1e374062d82` | Added `users.location` (nullable) |
 | `694107b5b327` | Added `plants.frost_sensitive` (server_default `0`); backfilled 16 frost-sensitive plants |
 | `05bf360c2f26` | Added `users.token_version` for session revocation |
+| `4db54b5f92e1` | Added `plants.heat_sensitive` (server_default `0`); created `rainfall_logs` table |
 | `d6a60869882b` | Added `containers` table (freestanding pots/planters, data-layer only) |
 | `783b7eac7150` | Migrated `beds` and `plant_placements` from grid_row/grid_col to inches-based CAD coordinates |
 
@@ -862,6 +880,7 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_recommendations.py` | All four rule functions (watering/frost/fertilizer/zone), service aggregation |
 | `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
 | `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert logic, cache hit/miss/invalidation, user key priority over server key |
+| `test_heat.py` | `heat_threshold_f` per zone tier (3–11), "3a"/"3b" map to same threshold, default on parse failure |
 | `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
 | `test_models.py` | ORM model field integrity |
 

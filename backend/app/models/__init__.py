@@ -6,6 +6,7 @@ from .fertilizer_log import FertilizerLog
 from .moisture_reading import MoistureReading
 from .plant import Plant
 from .plant_placement import PlantPlacement
+from .rainfall_log import RainfallLog
 from .user import User
 
-__all__ = ["Bed", "Container", "FertilizerLog", "MoistureReading", "Plant", "PlantPlacement", "User"]
+__all__ = ["Bed", "Container", "FertilizerLog", "MoistureReading", "Plant", "PlantPlacement", "RainfallLog", "User"]

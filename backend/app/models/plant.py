@@ -31,4 +31,11 @@ class Plant(Base):
         Boolean, nullable=False, server_default=false()
     )
 
+    # True for plants vulnerable to heat stress during hot spells
+    # (e.g. lettuce, spinach, peas); False for heat-tolerant plants.
+    # server_default covers rows added before this column existed via migration.
+    heat_sensitive: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")

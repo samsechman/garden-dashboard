@@ -9,6 +9,7 @@ from ..database import Base
 if TYPE_CHECKING:
     from .moisture_reading import MoistureReading
     from .plant_placement import PlantPlacement
+    from .rainfall_log import RainfallLog
     from .user import User
 
 
@@ -46,6 +47,11 @@ class Bed(Base):
     )
     moisture_readings: Mapped[list["MoistureReading"]] = relationship(
         "MoistureReading",
+        back_populates="bed",
+        cascade="all, delete-orphan",
+    )
+    rainfall_logs: Mapped[list["RainfallLog"]] = relationship(
+        "RainfallLog",
         back_populates="bed",
         cascade="all, delete-orphan",
     )
