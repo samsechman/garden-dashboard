@@ -46,7 +46,16 @@ def watering_recs(
     if not moisture_low:
         return []
 
-    rain_days = [d for d in forecast[:2] if _is_rain(d.description)]
+    # Treat a day as "rain expected" if the description mentions rain OR the
+    # precipitation data indicates it — OWM responses vary in which signal is
+    # more reliable, so any of the three counts.
+    # AUTHOR-DEFINED thresholds: 1.0 mm of precip and 0.5 probability-of-precip;
+    # reasonable starting values, not sourced from an authority, tunable later.
+    rain_days = [
+        d
+        for d in forecast[:2]
+        if _is_rain(d.description) or d.precip_mm > 1.0 or d.pop >= 0.5
+    ]
 
     if rain_days:
         if latest_moisture is None:
@@ -90,6 +99,26 @@ def frost_recs(
         f"Cover or move {plant.name} to protect from frost damage."
     )
     return [Recommendation(kind="cover_frost", message=msg, priority="high")]
+
+
+def heat_recs(
+    plant: Plant,
+    forecast: list[ForecastDay],
+) -> list[Recommendation]:
+    if not plant.heat_sensitive:
+        return []
+
+    heat_days = [d for d in forecast[:3] if d.heat_risk]
+    if not heat_days:
+        return []
+
+    earliest = heat_days[0]
+    msg = (
+        f"Heat stress risk forecast on {earliest.date} "
+        f"(high of {earliest.max_f:.0f}°F). "
+        f"Shade or water {plant.name} to protect from heat stress."
+    )
+    return [Recommendation(kind="heat_stress", message=msg, priority="high")]
 
 
 def fertilizer_recs(
@@ -146,6 +175,7 @@ def generate_recommendations(
     recs: list[Recommendation] = []
     recs.extend(watering_recs(plant, latest_moisture, forecast))
     recs.extend(frost_recs(plant, forecast))
+    recs.extend(heat_recs(plant, forecast))
     recs.extend(fertilizer_recs(plant, last_fertilizer, today))
     recs.extend(zone_recs(plant, user_zone))
     return recs

@@ -40,6 +40,7 @@ from app.recommendations.engine import (
     fertilizer_recs,
     frost_recs,
     generate_recommendations,
+    heat_recs,
     watering_recs,
     zone_recs,
 )
@@ -108,6 +109,7 @@ def _plant(**overrides) -> Plant:
         zone_min="4a",
         zone_max="11b",
         frost_sensitive=True,
+        heat_sensitive=False,
         notes="",
     )
     defaults.update(overrides)
@@ -143,6 +145,8 @@ def _forecast_day(
     max_f: float = 70.0,
     frost_risk: bool = False,
     heat_risk: bool = False,
+    precip_mm: float = 0.0,
+    pop: float = 0.0,
 ) -> ForecastDay:
     return ForecastDay(
         date=date_str,
@@ -152,6 +156,8 @@ def _forecast_day(
         icon="01d",
         frost_risk=frost_risk,
         heat_risk=heat_risk,
+        precip_mm=precip_mm,
+        pop=pop,
     )
 
 
@@ -244,6 +250,45 @@ class TestWateringRuleUnit:
         recs = watering_recs(plant, reading, forecast)
         assert recs[0].kind == "no_water_rain"
 
+    def test_precip_mm_alone_suppresses_watering(self):
+        # Non-rainy description, but measurable precipitation → hold off watering.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, description="Clear sky", precip_mm=5.0)]
+        recs = watering_recs(plant, reading, forecast)
+        assert len(recs) == 1
+        assert recs[0].kind == "no_water_rain"
+
+    def test_pop_alone_suppresses_watering(self):
+        # Non-rainy description and no precip amount, but high probability → hold off.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, description="Clear sky", pop=0.5)]
+        recs = watering_recs(plant, reading, forecast)
+        assert len(recs) == 1
+        assert recs[0].kind == "no_water_rain"
+
+    def test_description_path_still_works_with_zero_precip_and_pop(self):
+        # No regression: rainy description alone triggers even with 0 precip/pop.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, description="Light rain", precip_mm=0.0, pop=0.0)]
+        recs = watering_recs(plant, reading, forecast)
+        assert recs[0].kind == "no_water_rain"
+
+    def test_low_precip_and_low_pop_do_not_suppress_watering(self):
+        # Below both AUTHOR-DEFINED thresholds (precip <= 1.0 mm, pop < 0.5) and
+        # a clear description → should still water.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, description="Clear sky", precip_mm=0.5, pop=0.3)]
+        recs = watering_recs(plant, reading, forecast)
+        assert recs[0].kind == "water"
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Frost rule unit tests
@@ -298,6 +343,61 @@ class TestFrostRuleUnit:
     def test_no_frost_rec_with_empty_forecast(self):
         plant = _plant(frost_sensitive=True)
         assert frost_recs(plant, []) == []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Heat rule unit tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestHeatRuleUnit:
+    def test_heat_rec_for_sensitive_plant_with_heat_forecast(self):
+        plant = _plant(heat_sensitive=True)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, heat_risk=True, max_f=95.0)]
+        recs = heat_recs(plant, forecast)
+        assert len(recs) == 1
+        assert recs[0].kind == "heat_stress"
+        assert recs[0].priority == "high"
+        assert tomorrow in recs[0].message
+        assert "95" in recs[0].message
+
+    def test_no_heat_rec_for_tolerant_plant(self):
+        plant = _plant(heat_sensitive=False)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, heat_risk=True, max_f=95.0)]
+        assert heat_recs(plant, forecast) == []
+
+    def test_no_heat_rec_when_no_heat_in_forecast(self):
+        plant = _plant(heat_sensitive=True)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, heat_risk=False, max_f=70.0)]
+        assert heat_recs(plant, forecast) == []
+
+    def test_heat_rec_uses_earliest_heat_day(self):
+        plant = _plant(heat_sensitive=True, name="Lettuce")
+        day2 = (date.today() + timedelta(days=2)).isoformat()
+        day3 = (date.today() + timedelta(days=3)).isoformat()
+        forecast = [
+            _forecast_day((date.today() + timedelta(days=1)).isoformat(), heat_risk=False),
+            _forecast_day(day2, heat_risk=True, max_f=93.0),
+            _forecast_day(day3, heat_risk=True, max_f=97.0),
+        ]
+        recs = heat_recs(plant, forecast)
+        assert len(recs) == 1
+        assert day2 in recs[0].message
+
+    def test_heat_on_day_4_not_in_window(self):
+        plant = _plant(heat_sensitive=True)
+        day4 = (date.today() + timedelta(days=4)).isoformat()
+        forecast = [
+            _forecast_day((date.today() + timedelta(days=i + 1)).isoformat(), heat_risk=False)
+            for i in range(3)
+        ] + [_forecast_day(day4, heat_risk=True, max_f=95.0)]
+        assert heat_recs(plant, forecast) == []
+
+    def test_no_heat_rec_with_empty_forecast(self):
+        plant = _plant(heat_sensitive=True)
+        assert heat_recs(plant, []) == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

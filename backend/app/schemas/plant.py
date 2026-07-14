@@ -11,6 +11,7 @@ class PlantResponse(BaseModel):
     zone_min: str
     zone_max: str
     frost_sensitive: bool
+    heat_sensitive: bool
     notes: str
 
     model_config = ConfigDict(from_attributes=True)

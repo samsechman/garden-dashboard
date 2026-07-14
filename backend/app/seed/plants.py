@@ -17,6 +17,11 @@ from ..models.plant import Plant
 # moisture_threshold: soil moisture % below which watering should trigger
 # frost_sensitive: True = killed/damaged by frost during the growing season
 #                  False = cool-season or frost-hardy plant
+# heat_sensitive: True = bolts, stresses, or performs poorly in hot weather
+#                 False = heat-tolerant or heat-loving plant
+#                 AUTHOR-DEFINED judgment call per plant (mirrors the threshold
+#                 tables in weather/frost.py and weather/heat.py) — not sourced
+#                 from a horticultural authority, tunable later.
 # ---------------------------------------------------------------------------
 
 _PLANTS: list[dict] = [
@@ -29,6 +34,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: bolts in heat, per notes
         "notes": (
             "Cool-season crop; bolts in heat above 75°F. "
             "Plant in early spring or fall for best yield."
@@ -43,6 +49,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: bolts/turns bitter in heat
         "notes": (
             "Prefers cool temps 60–70°F. "
             "Shade cloth extends the season in warm climates."
@@ -57,6 +64,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "10b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: moderate heat tolerance, grown to zone 10b
         "notes": (
             "Water at the base to prevent fruit rot. "
             "Fertilize after first harvest; runners spread readily."
@@ -71,6 +79,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: blossom drop above ~90°F despite loving warm soil
         "notes": (
             "Need warm soil (65°F+). "
             "Switch from nitrogen to phosphorus fertilizer once flowering begins."
@@ -85,6 +94,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: classic blossom drop above ~90°F day / 75°F night
         "notes": (
             "Consistent moisture prevents blossom end rot. "
             "Reduce nitrogen once fruiting begins."
@@ -99,6 +109,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season, heat-loving
         "notes": (
             "Heavy drinkers. "
             "Trellising improves air circulation and yields."
@@ -113,6 +124,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "10b",
         "frost_sensitive": False,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: cool-season root crop, toughens/bolts in sustained heat
         "notes": (
             "Thin to 3–4 inches apart. "
             "Greens are edible; harvest roots at 1.5–3 inches diameter."
@@ -127,6 +139,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: notably heat-sensitive, blossom drop above ~90°F
         "notes": (
             "Fix nitrogen; avoid heavy fertilizing. "
             "Needs a sturdy trellis 6–8 ft tall."
@@ -141,6 +154,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season herb, thrives in heat
         "notes": (
             "Pinch flowers to maintain leaf production. "
             "Sensitive to cold; plant after last frost."
@@ -155,6 +169,7 @@ _PLANTS: list[dict] = [
         "zone_min": "7a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: Mediterranean herb, heat/drought tolerant
         "notes": (
             "Drought-tolerant once established. "
             "Overwatering is the primary cause of failure."
@@ -169,6 +184,7 @@ _PLANTS: list[dict] = [
         "zone_min": "5a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: Mediterranean, heat/drought tolerant
         "notes": (
             "Excellent drainage is critical; avoid clay soils. "
             "Prune after flowering to maintain shape."
@@ -183,6 +199,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: Mediterranean, heat/drought tolerant
         "notes": (
             "Drought-tolerant. "
             "Trim after flowering to prevent woodiness."
@@ -197,6 +214,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "10b",
         "frost_sensitive": True,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: poor pod set/blossom drop above ~90°F
         "notes": (
             "Bush varieties need no support. "
             "Keep consistent moisture during pod formation."
@@ -211,6 +229,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "10b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: moderate heat tolerance, grown to zone 10b
         "notes": (
             "Avoid nitrogen-rich fertilizer — causes forking. "
             "Loose, deep, rock-free soil is essential."
@@ -225,6 +244,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "10b",
         "frost_sensitive": False,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: bolts and turns pithy/hot-flavored in warm weather
         "notes": (
             "Fast-maturing (25–30 days). "
             "Consistent moisture prevents pithiness."
@@ -239,6 +259,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: biennial, reasonably heat tolerant through summer
         "notes": (
             "Biennial grown as annual. "
             "Slow to germinate (3 weeks). Overwintering possible in Zone 6+."
@@ -253,6 +274,7 @@ _PLANTS: list[dict] = [
         "zone_min": "5a",
         "zone_max": "8b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: Mediterranean-type semi-evergreen, heat tolerant
         "notes": (
             "Semi-evergreen perennial. "
             "More intense flavor than summer savory. Prune to prevent woodiness."
@@ -267,6 +289,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "11b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: vigorous grower even to zone 11b; shade preference is about leaf quality, not survival stress
         "notes": (
             "Highly invasive; grow in containers or with root barriers. "
             "Prefers partial shade."
@@ -281,6 +304,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: allium, reasonably heat tolerant
         "notes": (
             "Cut to 2 inches from base to encourage regrowth. "
             "Edible flowers; repels aphids."
@@ -295,6 +319,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season, heat-loving
         "notes": (
             "Harvest frequently when small (6–8 inches) "
             "for best flavor and to encourage continued production."
@@ -309,6 +334,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "10b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season squash, heat tolerant during growing
         "notes": (
             "Miniature butternut type; 100 days to maturity. "
             "Cure at room temp 10–14 days after harvest."
@@ -323,6 +349,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season, heat-loving cucurbit
         "notes": (
             "Prolific producer; water at base to prevent powdery mildew. "
             "Hand-pollinate if fruit drops early."
@@ -337,6 +364,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: classic heat/drought-tolerant full-sun annual
         "notes": (
             "Repel pests and nematodes; deadhead to extend bloom. "
             "Excellent companion for tomatoes and peppers."
@@ -351,6 +379,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: flowering commonly declines/stops in intense summer heat
         "notes": (
             "Rich soil reduces flowering. "
             "Edible flowers and leaves; attract aphids away from vegetables."
@@ -365,6 +394,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "9b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: prairie/meadow plant, drought- and heat-tolerant
         "notes": (
             "Drought-tolerant once established. "
             "Flowers yield golden-yellow natural dye; deadhead for longer bloom."
@@ -379,6 +409,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season vine crop, heat tolerant through summer
         "notes": (
             "Needs 90–120 days to maturity. "
             "Reduce water as fruit matures for sweeter flavor. Large space required."
@@ -393,6 +424,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: allium, heat tolerant through the growing season
         "notes": (
             "Day-length sensitive; choose short-, long-, or intermediate-day "
             "varieties for your latitude."
@@ -407,6 +439,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: allium, heat tolerant, long season through summer
         "notes": (
             "Mound soil around stalks (blanching) for white shanks. "
             "Long growing season (100–120 days)."
@@ -421,6 +454,7 @@ _PLANTS: list[dict] = [
         "zone_min": "3a",
         "zone_max": "9b",
         "frost_sensitive": False,
+        "heat_sensitive": True,  # AUTHOR-DEFINED: notoriously heat-intolerant, production stops once heat arrives
         "notes": (
             "Fix nitrogen; avoid heavy fertilizing. "
             "Plant 4–6 weeks before last frost. Trellis for climbing varieties."
@@ -435,6 +469,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: warm-season winter squash, heat-loving during growing/curing
         "notes": (
             "Cure 10–14 days after harvest in a warm, dry location. "
             "Stores up to 6 months in cool conditions."
@@ -449,6 +484,7 @@ _PLANTS: list[dict] = [
         "zone_min": "4a",
         "zone_max": "11b",
         "frost_sensitive": True,
+        "heat_sensitive": False,  # AUTHOR-DEFINED: quintessential heat-loving warm-season crop
         "notes": (
             "Reduce watering as fruit ripens for sweeter flavor. "
             "Thump test: hollow sound indicates ripeness."

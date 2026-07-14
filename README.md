@@ -28,8 +28,8 @@ Garden Dashboard is a single-family, self-hosted web application. A household ca
 
 The app answers three questions:
 - **What's in my garden?** — bed layout, plant positions, planted dates
-- **What does my garden need?** — care recommendations (water now, fertilize soon, frost risk, zone mismatch) derived from soil moisture readings, fertilizer history, and OWM weather forecasts
-- **What is the weather doing?** — current conditions and a 7-day forecast from OpenWeatherMap, with zone-adjusted frost alerts
+- **What does my garden need?** — care recommendations (water now, fertilize soon, frost risk, heat stress, zone mismatch) derived from soil moisture readings, fertilizer history, and OWM weather forecasts
+- **What is the weather doing?** — current conditions and a 7-day forecast from OpenWeatherMap, with zone-adjusted frost and heat-stress alerts
 
 The backend is a FastAPI JSON API; the frontend is a React SPA that talks exclusively to that API. There is no server-side rendering.
 
@@ -183,7 +183,7 @@ garden-dashboard/
 │   │   │   └── dashboard.py         # GET /dashboard (single aggregated response)
 │   │   │
 │   │   ├── recommendations/
-│   │   │   ├── engine.py            # Pure rule functions (no I/O): watering, frost, fertilizer, zone
+│   │   │   ├── engine.py            # Pure rule functions (no I/O): watering, frost, heat, fertilizer, zone
 │   │   │   └── service.py           # DB queries + weather fetch + engine; compute_recommendations()
 │   │   │
 │   │   ├── weather/
@@ -198,7 +198,7 @@ garden-dashboard/
 │   │   │   └── manual.py            # ManualSensor stub (read() returns None; source="manual")
 │   │   │
 │   │   └── seed/
-│   │       └── plants.py            # 30-plant catalog; idempotent seed_plants(db) called at startup
+│   │       └── plants.py            # 31-plant catalog; idempotent seed_plants(db) called at startup
 │   │
 │   ├── migrations/
 │   │   ├── env.py                   # Alembic env; loads DATABASE_URL from Settings
@@ -325,8 +325,9 @@ Verification order: key_id → timestamp parse → timestamp window (±60 s) →
 ### `app/recommendations/engine.py` — Recommendation rules
 
 All functions are pure: they take data as arguments, return `list[Recommendation]`, and have no I/O. Rules:
-- **`watering_recs`**: moisture below threshold → `"water"` (high); if rain forecast in next 2 days → `"no_water_rain"` (low)
+- **`watering_recs`**: moisture below threshold → `"water"` (high); if rain expected in next 2 days → `"no_water_rain"` (low). A day counts as "rain expected" if its description mentions rain (`_is_rain`) **OR** `precip_mm > 1.0` **OR** `pop >= 0.5` (the two numeric thresholds are AUTHOR-DEFINED starting values, tunable later)
 - **`frost_recs`**: plant is `frost_sensitive` and forecast shows frost in next 3 days → `"cover_frost"` (high)
+- **`heat_recs`**: plant is `heat_sensitive` and forecast shows heat risk (`heat_risk`, i.e. `max_f >= heat_threshold_f`) in next 3 days → `"heat_stress"` (high)
 - **`fertilizer_recs`**: no history or `days_since >= interval` → `"fertilize"` (medium)
 - **`zone_recs`**: user zone outside `[zone_min, zone_max]` → `"zone_warning"` (low)
 
@@ -413,7 +414,7 @@ heat_sensitive          BOOLEAN NOT NULL DEFAULT FALSE  -- vulnerable to heat st
 notes                   TEXT NOT NULL DEFAULT ''
 ```
 
-The seed catalog is 30 plants spanning zones 3a–11b. `frost_sensitive=True` for plants like tomatoes, peppers, basil, cucumbers, summer squash. `frost_sensitive=False` for cool-season plants like spinach, lettuce, carrots, peas. `heat_sensitive=True` for cool-season plants that bolt or stress in heat (e.g. lettuce, spinach, peas); `heat_sensitive=False` for heat-tolerant plants.
+The seed catalog is 31 plants spanning zones 3a–11b. `frost_sensitive=True` (16 of 31) for plants killed/damaged by frost, e.g. tomatoes, peppers, basil, cucumbers, summer squash. `frost_sensitive=False` (15 of 31) for cool-season or frost-hardy plants, e.g. spinach, lettuce, carrots, peas, lavender. `heat_sensitive=True` (10 of 31) for plants that bolt, stress, or perform poorly in hot weather: spinach, lettuce, peppers, tomatoes, beets, runner beans, green beans, radish, nasturtiums, peas — AUTHOR-DEFINED judgment calls (see `app/seed/plants.py`) that are independent of `frost_sensitive`; e.g. peppers and tomatoes are both frost-sensitive *and* heat-sensitive, while beets, radish, and peas are heat-sensitive but frost-hardy. `heat_sensitive=False` (21 of 31) for the remaining heat-tolerant plants.
 
 ### `plant_placements`
 
@@ -515,6 +516,7 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 | `4db54b5f92e1` | Added `plants.heat_sensitive` (server_default `0`); created `rainfall_logs` table |
 | `d6a60869882b` | Added `containers` table (freestanding pots/planters, data-layer only) |
 | `783b7eac7150` | Migrated `beds` and `plant_placements` from grid_row/grid_col to inches-based CAD coordinates |
+| `431e375d40c7` | Data only, no schema change; backfilled 10 heat-sensitive plants |
 
 The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
 
@@ -554,7 +556,7 @@ All auth errors return `"Invalid credentials."` — lockout state is indistingui
 | `GET` | `/plants` | Yes | Optional `?zone=6a` query param filters to zone-compatible plants |
 | `GET` | `/plants/{plant_id}` | Yes | |
 
-**`PlantResponse`**: `{id, name, days_between_watering, moisture_threshold, fertilizer_type, fertilizer_interval_days, zone_min, zone_max, frost_sensitive, notes}`.
+**`PlantResponse`**: `{id, name, days_between_watering, moisture_threshold, fertilizer_type, fertilizer_interval_days, zone_min, zone_max, frost_sensitive, heat_sensitive, notes}`.
 
 Invalid `zone` query param returns 422.
 
@@ -651,7 +653,7 @@ The endpoint never returns an HTTP error for weather failures — it always retu
 
 **`RecommendationsResponse`**: `{beds: BedRecommendations[], generated_at: datetime}`.
 
-Each `Recommendation` has `kind` (`"water"|"no_water_rain"|"cover_frost"|"fertilize"|"zone_warning"`), `message` (human-readable), and `priority` (`"high"|"medium"|"low"`).
+Each `Recommendation` has `kind` (`"water"|"no_water_rain"|"cover_frost"|"heat_stress"|"fertilize"|"zone_warning"`), `message` (human-readable), and `priority` (`"high"|"medium"|"low"`).
 
 ### Dashboard (`/dashboard`)
 
@@ -881,7 +883,7 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_plants.py` | List all plants, zone filter |
 | `test_moisture.py` | Submit reading, list readings with limit, get latest (null/present), input validation (out-of-range moisture_pct, future read_at) |
 | `test_fertilizer_log.py` | Create/list/delete logs, ownership chain (bed → placement → log) |
-| `test_recommendations.py` | All four rule functions (watering/frost/fertilizer/zone), service aggregation |
+| `test_recommendations.py` | All five rule functions (watering/frost/heat/fertilizer/zone), precip_mm/pop-aware rain detection, service aggregation |
 | `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
 | `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert + heat_alert logic, OWM JSON parsing (heat_risk, precip_mm/pop incl. missing-key defaults), cache hit/miss/invalidation, user key priority over server key |
 | `test_heat.py` | `heat_threshold_f` per zone tier (3–11), "3a"/"3b" map to same threshold, default on parse failure |

@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 
 class Recommendation(BaseModel):
-    kind: Literal["water", "no_water_rain", "cover_frost", "fertilize", "zone_warning"]
+    kind: Literal["water", "no_water_rain", "cover_frost", "heat_stress", "fertilize", "zone_warning"]
     message: str
     priority: Literal["high", "medium", "low"]
 
