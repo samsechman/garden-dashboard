@@ -16,6 +16,14 @@ from ..schemas.weather import ForecastDay
 
 _ZONE_INDEX: dict[str, int] = {z: i for i, z in enumerate(VALID_ZONES)}
 
+# AUTHOR-DEFINED: lookback window (days) for actual logged rainfall and the
+# suppression threshold (inches) above which it holds off watering, same as
+# the forecast-precip thresholds below — reasonable starting values, not
+# sourced from an authority, tunable later. Exported so the service layer can
+# query the same window instead of hardcoding it.
+RAINFALL_LOOKBACK_DAYS = 2
+RAINFALL_SUPPRESSION_THRESHOLD_IN = 0.25
+
 
 def _is_rain(description: str) -> bool:
     lower = description.lower()
@@ -37,6 +45,7 @@ def watering_recs(
     plant: Plant,
     latest_moisture: Optional[MoistureReading],
     forecast: list[ForecastDay],
+    recent_rainfall_in: float,
 ) -> list[Recommendation]:
     if latest_moisture is None:
         moisture_low = True
@@ -56,6 +65,25 @@ def watering_recs(
         for d in forecast[:2]
         if _is_rain(d.description) or d.precip_mm > 1.0 or d.pop >= 0.5
     ]
+
+    # Actual logged rainfall takes priority over the forecast when both apply —
+    # it's a fact rather than a prediction, and only one hold-off rec should
+    # ever be returned.
+    if recent_rainfall_in > RAINFALL_SUPPRESSION_THRESHOLD_IN:
+        if latest_moisture is None:
+            msg = (
+                f"No moisture reading for {plant.name}, but {recent_rainfall_in:.2f}\" "
+                f"of rain has been logged in the last {RAINFALL_LOOKBACK_DAYS} days. "
+                f"Watering is on hold because of it — reassess afterward."
+            )
+        else:
+            msg = (
+                f"{plant.name} moisture is at {latest_moisture.moisture_pct:.0f}% "
+                f"(threshold {plant.moisture_threshold}%), but {recent_rainfall_in:.2f}\" "
+                f"of rain has been logged in the last {RAINFALL_LOOKBACK_DAYS} days. "
+                f"Watering is on hold because of it — reassess afterward."
+            )
+        return [Recommendation(kind="no_water_rain", message=msg, priority="low")]
 
     if rain_days:
         if latest_moisture is None:
@@ -171,9 +199,10 @@ def generate_recommendations(
     last_fertilizer: Optional[FertilizerLog],
     forecast: list[ForecastDay],
     today: date,
+    recent_rainfall_in: float,
 ) -> list[Recommendation]:
     recs: list[Recommendation] = []
-    recs.extend(watering_recs(plant, latest_moisture, forecast))
+    recs.extend(watering_recs(plant, latest_moisture, forecast, recent_rainfall_in))
     recs.extend(frost_recs(plant, forecast))
     recs.extend(heat_recs(plant, forecast))
     recs.extend(fertilizer_recs(plant, last_fertilizer, today))

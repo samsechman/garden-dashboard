@@ -325,7 +325,7 @@ Verification order: key_id → timestamp parse → timestamp window (±60 s) →
 ### `app/recommendations/engine.py` — Recommendation rules
 
 All functions are pure: they take data as arguments, return `list[Recommendation]`, and have no I/O. Rules:
-- **`watering_recs`**: moisture below threshold → `"water"` (high); if rain expected in next 2 days → `"no_water_rain"` (low). A day counts as "rain expected" if its description mentions rain (`_is_rain`) **OR** `precip_mm > 1.0` **OR** `pop >= 0.5` (the two numeric thresholds are AUTHOR-DEFINED starting values, tunable later)
+- **`watering_recs`**: moisture below threshold → `"water"` (high); suppressed to `"no_water_rain"` (low) if rain expected in next 2 days **OR** enough rain has actually been logged recently. A day counts as "rain expected" if its description mentions rain (`_is_rain`) **OR** `precip_mm > 1.0` **OR** `pop >= 0.5` (the two numeric thresholds are AUTHOR-DEFINED starting values, tunable later). Actual rainfall: the caller (service layer) sums `RainfallLog.rainfall_in` per bed over a trailing `RAINFALL_LOOKBACK_DAYS` window and passes the total in as `recent_rainfall_in`; if it exceeds `RAINFALL_SUPPRESSION_THRESHOLD_IN`, watering is suppressed (AUTHOR-DEFINED: 2-day window, 0.25in threshold, tunable later). If both forecasted rain and enough logged rainfall apply, only one `"no_water_rain"` rec is returned — the logged-rainfall message takes priority since it's a fact rather than a prediction.
 - **`frost_recs`**: plant is `frost_sensitive` and forecast shows frost in next 3 days → `"cover_frost"` (high)
 - **`heat_recs`**: plant is `heat_sensitive` and forecast shows heat risk (`heat_risk`, i.e. `max_f >= heat_threshold_f`) in next 3 days → `"heat_stress"` (high)
 - **`fertilizer_recs`**: no history or `days_since >= interval` → `"fertilize"` (medium)
@@ -333,7 +333,7 @@ All functions are pure: they take data as arguments, return `list[Recommendation
 
 ### `app/recommendations/service.py` — Recommendation service
 
-`get_recommendations_for_user` loads beds + placements + plants in a single `selectinload` query, then calls `_latest_moisture_per_bed` and `_latest_fertilizer_per_placement` (each uses a window-function-style subquery for O(1) round trips regardless of record count), then fetches weather. `compute_recommendations` is the pure combiner that calls `engine.generate_recommendations` per placement.
+`get_recommendations_for_user` loads beds + placements + plants in a single `selectinload` query, then calls `_latest_moisture_per_bed`, `_recent_rainfall_per_bed`, and `_latest_fertilizer_per_placement` (each uses a grouped-query for O(1) round trips regardless of record count), then fetches weather. `_recent_rainfall_per_bed` sums `RainfallLog.rainfall_in` per bed over the trailing `engine.RAINFALL_LOOKBACK_DAYS` window (imported from the engine rather than hardcoded) and returns a `{bed_id: total_inches}` map; beds with no logs in the window are simply absent, and callers default to `0.0`. `compute_recommendations` is the pure combiner that calls `engine.generate_recommendations` per placement, passing each bed's `recent_rainfall_in` total alongside moisture, fertilizer history, and forecast.
 
 `GET /dashboard` reuses `compute_recommendations` directly to avoid a second round of DB queries — it fetches all the same data in parallel with the dashboard bed query.
 

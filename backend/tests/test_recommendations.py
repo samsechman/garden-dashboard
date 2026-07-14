@@ -36,7 +36,9 @@ from app.models.fertilizer_log import FertilizerLog
 from app.models.moisture_reading import MoistureReading
 from app.models.plant import Plant
 from app.models.plant_placement import PlantPlacement
+from app.models.rainfall_log import RainfallLog
 from app.recommendations.engine import (
+    RAINFALL_LOOKBACK_DAYS,
     fertilizer_recs,
     frost_recs,
     generate_recommendations,
@@ -44,6 +46,7 @@ from app.recommendations.engine import (
     watering_recs,
     zone_recs,
 )
+from app.recommendations.service import _recent_rainfall_per_bed
 from app.schemas.weather import ForecastDay, WeatherResponse
 from app.seed.plants import seed_plants
 from app.weather.cache import get_weather_cache
@@ -173,17 +176,17 @@ class TestWateringRuleUnit:
     def test_no_rec_when_moisture_above_threshold(self):
         plant = _plant(moisture_threshold=40)
         reading = _moisture(pct=55.0)
-        assert watering_recs(plant, reading, []) == []
+        assert watering_recs(plant, reading, [], 0.0) == []
 
     def test_no_rec_when_moisture_equals_threshold(self):
         plant = _plant(moisture_threshold=40)
         reading = _moisture(pct=40.0)
-        assert watering_recs(plant, reading, []) == []
+        assert watering_recs(plant, reading, [], 0.0) == []
 
     def test_water_rec_when_moisture_below_threshold(self):
         plant = _plant(moisture_threshold=40)
         reading = _moisture(pct=25.0)
-        recs = watering_recs(plant, reading, [])
+        recs = watering_recs(plant, reading, [], 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "water"
         assert recs[0].priority == "high"
@@ -192,7 +195,7 @@ class TestWateringRuleUnit:
 
     def test_water_rec_when_no_moisture_reading(self):
         plant = _plant()
-        recs = watering_recs(plant, None, [])
+        recs = watering_recs(plant, None, [], 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "water"
 
@@ -201,7 +204,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Light rain")]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "no_water_rain"
         assert recs[0].priority == "low"
@@ -216,7 +219,7 @@ class TestWateringRuleUnit:
             _forecast_day(day1, description="Clear sky"),
             _forecast_day(day2, description="Heavy rain"),
         ]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "no_water_rain"
 
@@ -230,7 +233,7 @@ class TestWateringRuleUnit:
             _forecast_day((date.today() + timedelta(days=2)).isoformat(), description="Clear sky"),
             _forecast_day((date.today() + timedelta(days=3)).isoformat(), description="Rain"),
         ]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "water"
 
@@ -239,7 +242,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Thunderstorm with rain")]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert recs[0].kind == "no_water_rain"
 
     def test_drizzle_counts_as_rain(self):
@@ -247,7 +250,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Light drizzle")]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert recs[0].kind == "no_water_rain"
 
     def test_precip_mm_alone_suppresses_watering(self):
@@ -256,7 +259,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Clear sky", precip_mm=5.0)]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "no_water_rain"
 
@@ -266,7 +269,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Clear sky", pop=0.5)]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert len(recs) == 1
         assert recs[0].kind == "no_water_rain"
 
@@ -276,7 +279,7 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Light rain", precip_mm=0.0, pop=0.0)]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert recs[0].kind == "no_water_rain"
 
     def test_low_precip_and_low_pop_do_not_suppress_watering(self):
@@ -286,8 +289,52 @@ class TestWateringRuleUnit:
         reading = _moisture(pct=20.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, description="Clear sky", precip_mm=0.5, pop=0.3)]
-        recs = watering_recs(plant, reading, forecast)
+        recs = watering_recs(plant, reading, forecast, 0.0)
         assert recs[0].kind == "water"
+
+    def test_recent_rainfall_above_threshold_suppresses_watering_with_dry_forecast(self):
+        # Enough actual logged rainfall should suppress watering even when the
+        # forecast itself is bone dry (no rain days at all).
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        forecast = [_forecast_day((date.today() + timedelta(days=1)).isoformat(), description="Clear sky")]
+        recs = watering_recs(plant, reading, forecast, 0.5)
+        assert len(recs) == 1
+        assert recs[0].kind == "no_water_rain"
+        assert recs[0].priority == "low"
+        assert "0.50" in recs[0].message
+
+    def test_recent_rainfall_exactly_at_threshold_does_not_suppress(self):
+        # AUTHOR-DEFINED threshold is 0.25in and the rule uses "exceeds" — so a
+        # value exactly at the threshold should NOT suppress.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        recs = watering_recs(plant, reading, [], 0.25)
+        assert recs[0].kind == "water"
+
+    def test_too_little_recent_rainfall_does_not_suppress_watering(self):
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        recs = watering_recs(plant, reading, [], 0.1)
+        assert len(recs) == 1
+        assert recs[0].kind == "water"
+
+    def test_forecast_rain_and_recent_rainfall_only_produce_one_rec(self):
+        # Both signals apply at once — must not stack two "hold off" recs.
+        plant = _plant(moisture_threshold=40)
+        reading = _moisture(pct=20.0)
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        forecast = [_forecast_day(tomorrow, description="Light rain")]
+        recs = watering_recs(plant, reading, forecast, 0.5)
+        assert len(recs) == 1
+        assert recs[0].kind == "no_water_rain"
+
+    def test_recent_rainfall_suppression_with_no_moisture_reading(self):
+        plant = _plant()
+        recs = watering_recs(plant, None, [], 0.5)
+        assert len(recs) == 1
+        assert recs[0].kind == "no_water_rain"
+        assert "0.50" in recs[0].message
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -503,7 +550,7 @@ class TestGenerateRecommendations:
         reading = _moisture(pct=10.0)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         forecast = [_forecast_day(tomorrow, frost_risk=True, min_f=29.0)]
-        recs = generate_recommendations(plant, "6a", reading, None, forecast, date.today())
+        recs = generate_recommendations(plant, "6a", reading, None, forecast, date.today(), 0.0)
         kinds = _kinds(recs)
         assert "water" in kinds
         assert "cover_frost" in kinds
@@ -526,7 +573,7 @@ class TestGenerateRecommendations:
             _forecast_day((date.today() + timedelta(days=i + 1)).isoformat())
             for i in range(7)
         ]
-        recs = generate_recommendations(plant, "6a", reading, last_fert, forecast, date.today())
+        recs = generate_recommendations(plant, "6a", reading, last_fert, forecast, date.today(), 0.0)
         assert recs == []
 
 
@@ -715,6 +762,30 @@ class TestRecommendationsEndpoint:
             "app.recommendations.service.get_weather_for_user",
             new_callable=AsyncMock,
             return_value=rain_forecast,
+        ):
+            r = client.get("/recommendations", **headers)
+
+        recs = r.json()["beds"][0]["placements"][0]["recommendations"]
+        kinds = {rec["kind"] for rec in recs}
+        assert "water" not in kinds
+        assert "no_water_rain" in kinds
+
+    def test_recent_rainfall_suppresses_watering_rec_via_endpoint(self):
+        """End-to-end: logged rainfall (no forecast) suppresses watering through /recommendations."""
+        headers = _register_and_login()
+        bed_id = _create_bed(headers)
+        plant_id = _get_plant_id(headers, "Tomatoes")
+        _add_placement(headers, bed_id, plant_id)
+        _post_moisture(headers, bed_id, 10.0)  # very dry
+
+        now = datetime.now(timezone.utc)
+        _add_rainfall_log(bed_id, 0.15, now - timedelta(hours=2))
+        _add_rainfall_log(bed_id, 0.15, now - timedelta(days=1))  # sums to 0.30in, > 0.25in threshold
+
+        with patch(
+            "app.recommendations.service.get_weather_for_user",
+            new_callable=AsyncMock,
+            return_value=_NO_WEATHER,
         ):
             r = client.get("/recommendations", **headers)
 
@@ -963,6 +1034,80 @@ class TestRecommendationsEndpoint:
             r = client.get("/recommendations", **h_b)
 
         assert r.json()["beds"] == []
+
+
+def _add_rainfall_log(bed_id: int, rainfall_in: float, logged_at: datetime):
+    """Insert a rainfall log directly into the test DB (no API endpoint yet)."""
+    db = _TestingSession()
+    try:
+        log = RainfallLog(
+            bed_id=bed_id,
+            rainfall_in=rainfall_in,
+            source="manual",
+            logged_at=logged_at,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(log)
+        db.commit()
+    finally:
+        db.close()
+
+
+class TestRecentRainfallPerBed:
+    """Service-layer aggregation: _recent_rainfall_per_bed sums logs within the window."""
+
+    def test_sums_multiple_logs_within_window(self):
+        headers = _register_and_login()
+        bed_id = _create_bed(headers)
+        now = datetime.now(timezone.utc)
+        _add_rainfall_log(bed_id, 0.10, now - timedelta(hours=1))
+        _add_rainfall_log(bed_id, 0.20, now - timedelta(days=1))
+
+        db = _TestingSession()
+        try:
+            rainfall_map = _recent_rainfall_per_bed(db, [bed_id])
+        finally:
+            db.close()
+
+        assert rainfall_map[bed_id] == pytest.approx(0.30)
+
+    def test_excludes_logs_outside_window(self):
+        headers = _register_and_login()
+        bed_id = _create_bed(headers)
+        now = datetime.now(timezone.utc)
+        _add_rainfall_log(bed_id, 0.10, now - timedelta(hours=1))  # inside window
+        _add_rainfall_log(
+            bed_id, 5.0, now - timedelta(days=RAINFALL_LOOKBACK_DAYS + 1)
+        )  # outside window
+
+        db = _TestingSession()
+        try:
+            rainfall_map = _recent_rainfall_per_bed(db, [bed_id])
+        finally:
+            db.close()
+
+        assert rainfall_map[bed_id] == pytest.approx(0.10)
+
+    def test_bed_with_only_old_logs_is_absent_from_map(self):
+        headers = _register_and_login()
+        bed_id = _create_bed(headers)
+        now = datetime.now(timezone.utc)
+        _add_rainfall_log(bed_id, 1.0, now - timedelta(days=RAINFALL_LOOKBACK_DAYS + 5))
+
+        db = _TestingSession()
+        try:
+            rainfall_map = _recent_rainfall_per_bed(db, [bed_id])
+        finally:
+            db.close()
+
+        assert bed_id not in rainfall_map
+
+    def test_no_bed_ids_returns_empty_map(self):
+        db = _TestingSession()
+        try:
+            assert _recent_rainfall_per_bed(db, []) == {}
+        finally:
+            db.close()
 
 
 def _get_placement_id(bed_id: int) -> int:

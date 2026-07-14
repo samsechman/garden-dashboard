@@ -13,6 +13,7 @@ from ..models.user import User
 from ..recommendations.service import (
     _latest_fertilizer_per_placement,
     _latest_moisture_per_bed,
+    _recent_rainfall_per_bed,
     _get_forecast,
     compute_recommendations,
 )
@@ -59,10 +60,11 @@ async def get_dashboard(
     # Batch queries — O(1) round-trips regardless of bed/placement count.
     moisture_map = _latest_moisture_per_bed(db, bed_ids) if bed_ids else {}
     fert_map = _latest_fertilizer_per_placement(db, placement_ids) if placement_ids else {}
+    rainfall_map = _recent_rainfall_per_bed(db, bed_ids) if bed_ids else {}
     forecast = await _get_forecast(current_user)
 
     recommendations = compute_recommendations(
-        beds, moisture_map, fert_map, forecast, current_user
+        beds, moisture_map, fert_map, forecast, current_user, rainfall_map
     )
 
     bed_summaries = []
