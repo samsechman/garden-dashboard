@@ -22,6 +22,7 @@ from .routers import containers as containers_router
 from .routers import garden as garden_router
 from .routers import moisture as moisture_router
 from .routers import plants as plants_router
+from .routers import rainfall as rainfall_router
 from .routers import settings as settings_router
 from .routers import fertilizer_log as fertilizer_log_router
 from .routers import recommendations as recommendations_router
@@ -129,6 +130,7 @@ app.include_router(plants_router.router)
 app.include_router(garden_router.router)
 app.include_router(containers_router.router)
 app.include_router(moisture_router.router)
+app.include_router(rainfall_router.router)
 app.include_router(fertilizer_log_router.router)
 app.include_router(weather_router.router)
 app.include_router(recommendations_router.router)

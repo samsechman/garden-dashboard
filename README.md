@@ -165,6 +165,7 @@ garden-dashboard/
 │   │   │   ├── garden.py            # BedCreate/Update/Response, PlacementCreate/Update/Response
 │   │   │   ├── plant.py             # PlantResponse
 │   │   │   ├── moisture.py          # MoistureCreate, MoistureResponse
+│   │   │   ├── rainfall.py          # RainfallLogCreate, RainfallLogResponse
 │   │   │   ├── fertilizer_log.py    # FertilizerLogCreate, FertilizerLogResponse
 │   │   │   ├── settings.py          # SettingsResponse, SettingsPatchRequest, VALID_ZONES
 │   │   │   ├── weather.py           # WeatherResponse, CurrentConditions, ForecastDay
@@ -176,6 +177,7 @@ garden-dashboard/
 │   │   │   ├── garden.py            # CRUD for /beds and /beds/{id}/placements
 │   │   │   ├── plants.py            # GET /plants, GET /plants/{id}
 │   │   │   ├── moisture.py          # POST/GET /beds/{id}/moisture, GET /beds/{id}/moisture/latest
+│   │   │   ├── rainfall.py          # POST/GET /beds/{id}/rainfall
 │   │   │   ├── fertilizer_log.py    # POST/GET/DELETE /beds/{bed}/placements/{p}/fertilizer-logs
 │   │   │   ├── weather.py           # GET /weather
 │   │   │   ├── recommendations.py   # GET /recommendations
@@ -608,6 +610,15 @@ Containers are freestanding pots/planters — not tied to any Bed. They have the
 
 **`MoistureCreate`**: `{moisture_pct: float (0.0–100.0), read_at?: datetime}`. `read_at` must not be more than 5 minutes in the future.
 
+### Rainfall (`/beds/{bed_id}/rainfall`)
+
+| Method | Path | Auth | Request body | Response |
+|--------|------|------|-------------|----------|
+| `POST` | `/beds/{bed_id}/rainfall` | Yes | `RainfallLogCreate` | `201 RainfallLogResponse` |
+| `GET` | `/beds/{bed_id}/rainfall` | Yes | `?limit=50` (1–500) | `200 list[RainfallLogResponse]` |
+
+**`RainfallLogCreate`**: `{rainfall_in: float (>=0.0, no upper bound), logged_at?: datetime}`. `logged_at` must not be more than 5 minutes in the future. `source` is not client-supplied — the server always stores `"manual"` (there is no rain-sensor abstraction analogous to `sensors/`; that's reserved for a future automated weather-sourced log with `source="owm"`).
+
 ### Fertilizer Logs (`/beds/{bed_id}/placements/{placement_id}/fertilizer-logs`)
 
 | Method | Path | Auth | Request body | Response |
@@ -728,10 +739,11 @@ All external input passes through Pydantic v2 schemas before reaching any router
 - `username` is validated against `r"[A-Za-z0-9_-]+"` (no spaces, no special chars) (`backend/app/schemas/auth.py:19`)
 - `password` is capped at 128 characters on both register and login to prevent DoS via bcrypt with long inputs
 - `moisture_pct` is `ge=0.0, le=100.0` (`backend/app/schemas/moisture.py:8`)
+- `rainfall_in` is `ge=0.0` (`backend/app/schemas/rainfall.py:8`)
 - `x_inches`/`y_inches` are `ge=0.0`; `width_inches`/`height_inches` are `gt=0.0`; `shape` is validated against `{"rectangle", "circle"}`
 - `zone` is validated against `VALID_ZONES` (the 18 valid USDA zone strings)
 - `api_key` is capped at 256 characters; `location` at 200 characters
-- `read_at` must not be more than 5 minutes in the future
+- `read_at`/`logged_at` must not be more than 5 minutes in the future
 
 Validation errors return HTTP 422 with the generic body `{"detail": "Invalid request data."}`. The raw Pydantic error (which includes the submitted value in `input`) is stripped before logging (`backend/app/main.py:79`).
 
@@ -882,6 +894,7 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_garden.py` | Bed CRUD, auth on all routes, cross-user isolation (can't read/modify other user's beds), placement CRUD, position conflict (409), cascade delete |
 | `test_plants.py` | List all plants, zone filter |
 | `test_moisture.py` | Submit reading, list readings with limit, get latest (null/present), input validation (out-of-range moisture_pct, future read_at) |
+| `test_rainfall.py` | Submit log, list logs with limit, ownership isolation, cascade delete, input validation (negative rainfall_in, future logged_at) |
 | `test_fertilizer_log.py` | Create/list/delete logs, ownership chain (bed → placement → log) |
 | `test_recommendations.py` | All five rule functions (watering/frost/heat/fertilizer/zone), precip_mm/pop-aware rain detection, service aggregation |
 | `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
