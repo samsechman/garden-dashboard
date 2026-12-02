@@ -89,8 +89,8 @@ graph TD
 
 - **Single-process, single-worker** — appropriate for a home Pi serving 1–5 users; no need for a Redis cache, message queue, or load balancer.
 - **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`backend/app/database.py:11`).
-- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) served by the operator's choice of web server or directly from the filesystem. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`frontend/vite.config.ts:9`).
-- **No router library** — the SPA uses plain `useState` in `App.tsx` to switch between its four views (Dashboard, Garden, Garden Map, Settings). This keeps the bundle small, at the cost of no URL routing (see [Known Limitations](#13-known-limitations--future-work)).
+- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) that must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`frontend/vite.config.ts:9`).
+- **Hash-based routing** — the SPA uses `react-router-dom` with `HashRouter` (mounted in `main.tsx`). Routes in `App.tsx`: `/` (Dashboard), `/garden`, `/garden-map`, `/settings`; any other path redirects to `/`. URLs look like `/#/garden`, so reload and the browser's back/forward buttons work. Auth gating still lives in `App.tsx`: while `GET /auth/me` is pending it shows "Loading…", and when logged out it shows the login/register screens (which are not routes) whatever the URL. After login the app always lands on the dashboard; returning to the previously requested page is a possible future improvement. `HashRouter` was chosen because the path after `#` never reaches the server, so the web server needs no "serve `index.html` for unknown paths" rule; `BrowserRouter` would give cleaner URLs but needs that rule.
 
 ---
 
@@ -124,6 +124,7 @@ graph TD
 | **TypeScript** | 6.0.2 | Static typing throughout |
 | **Vite** | 8.0.12 | Dev server with `/api` proxy; production `tsc -b && vite build` |
 | **@vitejs/plugin-react** | 6.0.1 | Babel-based React fast refresh |
+| **react-router-dom** | 7.18.7 | Client-side routing (`HashRouter`, `Routes`, `useNavigate`) |
 | **interactjs** | 1.10.27 | Drag/resize gestures on the SVG canvases (`BedCard.tsx`, `GardenMapPage.tsx`) |
 | **vitest** | 4.1.9 | Test runner; config lives under the `test` key in `vite.config.ts` |
 | **jsdom** | 29.1.1 | DOM environment for Vitest (`environment: 'jsdom'`) |
@@ -284,8 +285,9 @@ garden-dashboard/
 │
 └── frontend/
     ├── src/
-    │   ├── main.tsx                 # React StrictMode root mount
-    │   ├── App.tsx                  # Root component: auth state, page switching (useState)
+    │   ├── main.tsx                 # React StrictMode root mount, wrapped in HashRouter
+    │   ├── App.tsx                  # Root component: auth gate (getMe, login/register) + <Routes> for the four pages
+    │   ├── App.test.tsx             # Routing + auth gating under MemoryRouter; pages stubbed, api/auth mocked
     │   ├── App.css                  # All application styles (single stylesheet)
     │   ├── index.css                # CSS reset / base element styles
     │   ├── api/
@@ -1029,10 +1031,11 @@ pytest -k "lockout"       # by keyword
 
 **Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
 
-**Total collected**: **78 tests** across 8 test files.
+**Total collected**: **90 tests** across 9 test files.
 
 | File | What's covered |
 |------|----------------|
+| `src/App.test.tsx` | Under `MemoryRouter` with the four pages stubbed and `api/auth` mocked: each route renders its page; an unknown path redirects to the dashboard; navigating from a page changes the rendered page; logged out (`getMe` rejects) shows the login screen at every path; logout then login lands on `/`, not the last page |
 | `src/lib/geometry.test.ts` | `fitsWithinBounds`, `shapesOverlap` (rect/rect, circle/circle, rect/circle), `resizeCorner` |
 | `src/lib/dates.test.ts` | `todayISO` returns the local calendar date (late evening / just after midnight); `fmtRelative` boundaries (just now, minutes, hours, days, future → "just now", unparseable → `''`); `fmtMonthDay` / `fmtMonthDayYear` read `YYYY-MM-DD` as a local date |
 | `src/lib/moisture.test.ts` | `moistureLevel` on both sides of each threshold (0, 24/25, 49/50, 74/75, 100); `LEVEL_LABELS` |
@@ -1044,7 +1047,7 @@ pytest -k "lockout"       # by keyword
 
 ```bash
 cd frontend
-npm test                  # run all 78 tests once (vitest run)
+npm test                  # run all 90 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
@@ -1059,7 +1062,7 @@ npm run test:watch        # re-run on change (vitest)
 | Tool | Version |
 |------|---------|
 | Python | 3.11+ |
-| Node.js | 18+ |
+| Node.js | 24 LTS recommended (build and tests run on v24.15.0); minimum 20.19, 22.12, or 24+ (Vite 8, Vitest 4, React Router 7) |
 | npm | 9+ |
 
 ### 1 — Clone and configure
@@ -1119,7 +1122,7 @@ pytest          # all 675 tests; no .env required
 
 ```bash
 cd frontend
-npm test            # all 78 tests once
+npm test            # all 90 tests once
 npm run test:watch  # re-run on change
 npm run lint        # ESLint (0 errors)
 ```
@@ -1144,8 +1147,8 @@ The intended target is a Raspberry Pi running Raspberry Pi OS Bookworm (64-bit).
 sudo apt update && sudo apt upgrade -y
 sudo apt install -y git python3 python3-venv python3-pip openssl curl
 
-# Node.js 18+ (one-time frontend build)
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+# Node.js 24 LTS (frontend build; Vite 8 / Vitest 4 / React Router 7 need >= 20.19)
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
@@ -1257,7 +1260,9 @@ npm install
 npm run build   # outputs to frontend/dist/
 ```
 
-The backend serves only the JSON API; `frontend/dist/index.html` and assets can be opened directly as `file://` in a browser on the local network, or served by nginx/Caddy as a reverse proxy in front of the uvicorn HTTPS server.
+The backend serves only the JSON API. The built frontend must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed (as `vite.config.ts` does in development). This production setup is not yet documented or tested; see [Known Limitations](#13-known-limitations--future-work).
+
+Because the app uses `HashRouter`, every page lives under the root document (`/#/garden`, `/#/settings`, …): the web server only needs to serve `index.html` and the static assets at the root, and no "fall back to `index.html` for unknown paths" rule is required.
 
 ### 7 — Install the systemd service
 
@@ -1441,9 +1446,11 @@ python backup_db.py
 
 **No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
 
-**Partial frontend test coverage.** 78 Vitest tests pass across 8 files. Covered: the `geometry`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync` hook, and the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components. Not covered: `App.tsx`, `DashboardPage`, `WeatherWidget`, `SettingsPage`, `GardenPage`, `GardenMapPage`, `BedCard`, `FertilizerLogPanel`, and the `src/api/` layer.
+**Production serving of the frontend is not yet documented or tested.** The backend serves only the JSON API. Running the built frontend in production requires a reverse proxy (or equivalent) that serves `frontend/dist/` and forwards `/api/*` to uvicorn with the `/api` prefix stripped. No nginx/Caddy configuration is included, and how cookies, CSRF, `ALLOWED_ORIGINS`, and TLS behave in that setup has not been verified.
 
-**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~870, and between them they hold 45 of the frontend's 110 `useState` calls and all 31 of its `useRef` calls. Several of those refs exist purely to mirror state (and in `BedCard` one function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. The drag-to-move and four-corner resize wiring (interact.js setup, start/delta/scale refs, bounds and overlap checks) is written separately in each of the two components. Navigation is in-memory `useState` in `App.tsx` with no URL routing, so a page reload always returns to the Dashboard and no view is linkable. Data fetching is hand-rolled in every fetching component except `WeatherWidget` (which uses `useAsync`), with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
+**Partial frontend test coverage.** 90 Vitest tests pass across 9 files. Covered: the `geometry`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync` hook, `App.tsx` routing and auth gating (with the pages stubbed), and the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components. Not covered: `DashboardPage`, `WeatherWidget`, `SettingsPage`, `GardenPage`, `GardenMapPage`, `BedCard`, `FertilizerLogPanel`, and the `src/api/` layer.
+
+**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~870, and between them they hold 45 of the frontend's 109 `useState` calls and all 31 of its `useRef` calls. Several of those refs exist purely to mirror state (and in `BedCard` one function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. The drag-to-move and four-corner resize wiring (interact.js setup, start/delta/scale refs, bounds and overlap checks) is written separately in each of the two components. Data fetching is hand-rolled in every fetching component except `WeatherWidget` (which uses `useAsync`), with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
 
 **SettingsPage is not on `useAsync`.** It copies the loaded settings into editable form state and shares one message slot between load and save errors, which doesn't map onto the hook without workarounds. Splitting it into a loader (using `useAsync`) and a form component seeded from the loaded data would fit.
 
@@ -1459,8 +1466,9 @@ python backup_db.py
 
 ### Potential future work
 
-- **Frontend refactor (remaining)** — introduce URL routing; split `GardenMapPage.tsx` and `BedCard.tsx`; extract a shared drag/resize hook and remove the stale-closure ref workarounds; move the edit-box state (x/y/width/height/shape) into a reducer; move the remaining fetch-on-mount components onto `useAsync`; extend Vitest coverage to the untested components and the API layer
+- **Frontend refactor (remaining)** — split `GardenMapPage.tsx` and `BedCard.tsx`; extract a shared drag/resize hook and remove the stale-closure ref workarounds; move the edit-box state (x/y/width/height/shape) into a reducer; move the remaining fetch-on-mount components onto `useAsync`; extend Vitest coverage to the untested components and the API layer
 - **UI redesign**
+- **Document and test production serving of the frontend** — a reverse-proxy setup that serves `frontend/dist/` and forwards `/api/*` (prefix stripped) to uvicorn, with cookies, CSRF, `ALLOWED_ORIGINS`, and TLS verified end to end
 - **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
 - Sensor hardware integration (BLE polling loop, background task)
 - Push notifications for high-priority recommendations (e.g. frost alert)
