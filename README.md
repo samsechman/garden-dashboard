@@ -49,6 +49,8 @@ graph TD
         UV["uvicorn\n(ASGI server)"]
         MW["SecurityHeadersMiddleware\n(ASGI, wraps everything)"]
         CORS["CORSMiddleware\n(origin allowlist)"]
+        RL["SlowAPIMiddleware\n(per-IP rate limits)"]
+        CSRF["CSRFMiddleware\n(X-CSRF-Token vs cookie)"]
         API["FastAPI app\n(routers, Depends, Pydantic)"]
         DB["SQLite\n(garden.db)"]
         CACHE["WeatherCache\n(in-process, 1 h TTL)"]
@@ -61,7 +63,9 @@ graph TD
     FE -->|"HTTPS /api/*\ncookie + CSRF header"| UV
     UV --> MW
     MW --> CORS
-    CORS --> API
+    CORS --> RL
+    RL --> CSRF
+    CSRF --> API
     API -->|"SQLAlchemy ORM"| DB
     API -->|"cache miss"| CACHE
     CACHE -->|"httpx + HMAC headers"| OWM
@@ -75,16 +79,18 @@ graph TD
 1. The browser sends a request to `https://<pi-ip>/api/<path>`. The httpOnly `access_token` cookie is sent automatically by the browser. For mutating requests (POST/PUT/PATCH/DELETE outside `/auth/`), the frontend also attaches an `X-CSRF-Token` header carrying the value read from the readable `csrf_token` cookie.
 2. uvicorn hands the ASGI scope to `SecurityHeadersMiddleware`, which intercepts the `http.response.start` message on the way back out to inject security headers on *every* response (including 500s that bypass FastAPI's exception handlers).
 3. `CORSMiddleware` checks the `Origin` header against `settings.allowed_origins_list` and either adds CORS headers or blocks the request.
-4. FastAPI routes the request to the matching router. Almost every route has `Depends(get_current_user)`, which reads the httpOnly `access_token` cookie, decodes and verifies the JWT (signature, expiry, and token version), and fetches the `User` row from SQLite.
-5. The route handler runs its business logic, calling SQLAlchemy for DB operations and the weather service when needed.
-6. Pydantic serialises the response, and the middleware injects security headers before bytes hit the wire.
+4. `SlowAPIMiddleware` applies the per-IP rate limit (120/minute default; tighter on the auth routes), returning a generic 429 if exceeded.
+5. `CSRFMiddleware` — for mutating methods on paths outside `/auth/` that carry an `access_token` cookie — requires the `X-CSRF-Token` header to match the `csrf_token` cookie, returning 403 on mismatch.
+6. FastAPI routes the request to the matching router. Almost every route has `Depends(get_current_user)`, which reads the httpOnly `access_token` cookie, decodes and verifies the JWT (signature, expiry, and token version), and fetches the `User` row from SQLite.
+7. The route handler runs its business logic, calling SQLAlchemy for DB operations and the weather service when needed.
+8. Pydantic serialises the response, and the middleware injects security headers before bytes hit the wire.
 
 ### Why this structure
 
 - **Single-process, single-worker** — appropriate for a home Pi serving 1–5 users; no need for a Redis cache, message queue, or load balancer.
 - **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`backend/app/database.py:11`).
 - **Frontend served separately** — the frontend is a static build (`frontend/dist/`) served by the operator's choice of web server or directly from the filesystem. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`frontend/vite.config.ts:9`).
-- **No router library** — the SPA uses plain `useState` in `App.tsx` to switch between views. This keeps the bundle small and avoids URL-routing complexity for a three-page app.
+- **No router library** — the SPA uses plain `useState` in `App.tsx` to switch between its four views (Dashboard, Garden, Garden Map, Settings). This keeps the bundle small, at the cost of no URL routing (see [Known Limitations](#13-known-limitations--future-work)).
 
 ---
 
@@ -100,11 +106,12 @@ graph TD
 | **SQLAlchemy** | 2.0.51 | ORM, query builder, connection pooling; used in the new 2.0 `mapped_column` style |
 | **Alembic** | 1.18.4 | Schema migrations; `render_as_batch=True` for SQLite ALTER TABLE compatibility |
 | **Pydantic** | 2.13.4 | Request/response validation and serialisation; v2 `field_validator`/`model_validator` |
-| **pydantic-settings** | 2.14.1 | Loads `.env` into typed `Settings` object with startup validation |
+| **pydantic-settings** | 2.14.2 | Loads `.env` into typed `Settings` object with startup validation |
 | **python-dotenv** | 1.2.2 | `.env` parsing for `rotate_keys.py` and migration env |
 | **bcrypt** | 5.0.0 | Password hashing; `gensalt()` generates a fresh salt per hash |
 | **python-jose[cryptography]** | 3.5.0 | JWT encode/decode (HS256); `decode_access_token` raises `JWTError` on expiry |
 | **cryptography** | 49.0.0 | Provides `Fernet` (AES-128-CBC + HMAC-SHA256) for at-rest API key encryption |
+| **slowapi** | 0.1.10 | Per-IP HTTP rate limiting (`Limiter` + `SlowAPIMiddleware`); no-op when `ENV=test` |
 | **httpx** | 0.28.1 | Async HTTP client for OpenWeatherMap calls; also the test client via Starlette |
 | **pytest** | 9.1.0 | Test runner |
 | **pytest-asyncio** | 1.4.0 | `asyncio_mode = auto` — all `async def` tests run under asyncio |
@@ -117,7 +124,16 @@ graph TD
 | **TypeScript** | 6.0.2 | Static typing throughout |
 | **Vite** | 8.0.12 | Dev server with `/api` proxy; production `tsc -b && vite build` |
 | **@vitejs/plugin-react** | 6.0.1 | Babel-based React fast refresh |
-| **eslint** | 10.3.0 | Linting; `react-hooks` and `react-refresh` plugins |
+| **interactjs** | 1.10.27 | Drag/resize gestures on the SVG canvases (`BedCard.tsx`, `GardenMapPage.tsx`) |
+| **vitest** | 4.1.9 | Test runner; config lives under the `test` key in `vite.config.ts` |
+| **jsdom** | 29.1.1 | DOM environment for Vitest (`environment: 'jsdom'`) |
+| **@testing-library/react** | 16.3.2 | Component rendering and queries in tests |
+| **@testing-library/jest-dom** | 6.9.1 | Extra DOM matchers; registered in `src/test/setup.ts` |
+| **@testing-library/user-event** | 14.6.1 | Simulates real user interactions (typing, clicking) in tests |
+| **eslint** | 10.3.0 | Linting |
+| **typescript-eslint** | 8.59.2 | TypeScript parser/rules for ESLint |
+| **eslint-plugin-react-hooks** | 7.1.1 | Hook rules (deps, ordering, immutability) |
+| **eslint-plugin-react-refresh** | 0.5.2 | Fast-refresh safety rules |
 
 No state management library (Zustand, Redux, etc.) is used. Each page component manages its own state with `useState`/`useEffect`.
 
@@ -125,30 +141,39 @@ No state management library (Zustand, Redux, etc.) is used. Each page component 
 
 ## 4. Directory Structure
 
+`__init__.py` package markers and build/venv output (`node_modules/`, `.venv/`, `dist/`, `__pycache__/`) are omitted for readability.
+
 ```
 garden-dashboard/
 ├── README.md
 ├── .gitignore
+├── CODE_REVIEW_REPORT.md            # Point-in-time code review notes
+├── ENGINEERING_ANALYSIS.md          # Point-in-time engineering analysis notes
 │
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI app factory: CORS, middleware, routers, lifespan
+│   │   ├── main.py                  # FastAPI app factory: middleware, routers, lifespan
 │   │   ├── config.py                # pydantic-settings Settings class; validates keys at import
 │   │   ├── database.py              # SQLAlchemy engine, FK pragma, SessionLocal, get_db()
 │   │   ├── startup.py               # Pre-flight TLS file existence check (production guard)
 │   │   ├── signing.py               # HMAC-SHA256 RequestSigner (sign + verify + nonce store)
 │   │   ├── logging_config.py        # Rotating file + console handlers; _SensitiveDataFilter
+│   │   ├── rate_limiting.py         # slowapi Limiter + rate_limit() decorator (no-op in test)
+│   │   ├── geometry.py              # Pure overlap/bounds helpers (floats + shape strings → bool)
+│   │   ├── canvas_collision.py      # Bed/container collision check + free-position suggestion
 │   │   │
 │   │   ├── auth/
 │   │   │   ├── hashing.py           # bcrypt hash/verify/dummy_verify (timing attack defence)
 │   │   │   └── jwt_utils.py         # create_access_token / decode_access_token (python-jose)
 │   │   │
 │   │   ├── middleware/
+│   │   │   ├── csrf.py              # Pure ASGI CSRF check: X-CSRF-Token vs cookie; /auth/ exempt
 │   │   │   └── security_headers.py  # Pure ASGI middleware; injects headers + catches 500s
 │   │   │
 │   │   ├── dependencies/
 │   │   │   ├── auth.py              # get_current_user (JWT → DB → User)
 │   │   │   ├── bed.py               # get_user_bed (ownership check → 404 if not owner)
+│   │   │   ├── container.py         # get_user_container (ownership check → 404 if not owner)
 │   │   │   └── signing.py           # require_signed_request(signer) FastAPI dependency factory
 │   │   │
 │   │   ├── models/
@@ -158,7 +183,8 @@ garden-dashboard/
 │   │   │   ├── plant_placement.py   # PlantPlacement ORM model (CAD inches position)
 │   │   │   ├── moisture_reading.py  # MoistureReading ORM model
 │   │   │   ├── rainfall_log.py      # RainfallLog ORM model
-│   │   │   └── fertilizer_log.py    # FertilizerLog ORM model
+│   │   │   ├── fertilizer_log.py    # FertilizerLog ORM model
+│   │   │   └── container.py         # Container ORM model (freestanding pot/planter)
 │   │   │
 │   │   ├── schemas/
 │   │   │   ├── auth.py              # LoginRequest, RegisterRequest, UserResponse
@@ -170,10 +196,11 @@ garden-dashboard/
 │   │   │   ├── settings.py          # SettingsResponse, SettingsPatchRequest, VALID_ZONES
 │   │   │   ├── weather.py           # WeatherResponse, CurrentConditions, ForecastDay
 │   │   │   ├── recommendations.py   # Recommendation, PlacementRecommendations, BedRecommendations
-│   │   │   └── dashboard.py         # DashboardResponse, BedSummary, MoistureSummary
+│   │   │   ├── dashboard.py         # DashboardResponse, BedSummary, MoistureSummary
+│   │   │   └── container.py         # ContainerCreate, ContainerUpdate, ContainerResponse
 │   │   │
 │   │   ├── routers/
-│   │   │   ├── auth.py              # POST /auth/register, POST /auth/login, GET /auth/me
+│   │   │   ├── auth.py              # POST /auth/register, /auth/login, /auth/logout; GET /auth/me
 │   │   │   ├── garden.py            # CRUD for /beds and /beds/{id}/placements
 │   │   │   ├── plants.py            # GET /plants, GET /plants/{id}
 │   │   │   ├── moisture.py          # POST/GET /beds/{id}/moisture, GET /beds/{id}/moisture/latest
@@ -182,7 +209,8 @@ garden-dashboard/
 │   │   │   ├── weather.py           # GET /weather
 │   │   │   ├── recommendations.py   # GET /recommendations
 │   │   │   ├── settings.py          # GET/PATCH /settings
-│   │   │   └── dashboard.py         # GET /dashboard (single aggregated response)
+│   │   │   ├── dashboard.py         # GET /dashboard (single aggregated response)
+│   │   │   └── containers.py        # CRUD for /containers
 │   │   │
 │   │   ├── recommendations/
 │   │   │   ├── engine.py            # Pure rule functions (no I/O): watering, frost, heat, fertilizer, zone
@@ -204,66 +232,104 @@ garden-dashboard/
 │   │
 │   ├── migrations/
 │   │   ├── env.py                   # Alembic env; loads DATABASE_URL from Settings
+│   │   ├── README                   # Alembic's generated single-database usage note
 │   │   ├── script.py.mako           # Migration template
-│   │   └── versions/
-│   │       ├── 19aacb750444_initial_schema.py       # Adds moisture_readings.source column
-│   │       ├── a1e374062d82_add_user_location.py    # Adds users.location column
-│   │       ├── 694107b5b327_add_plant_frost_sensitive.py  # Adds plants.frost_sensitive column
-│   │       └── 4db54b5f92e1_add_heat_sensitive_to_plants_and_.py  # Adds plants.heat_sensitive + rainfall_logs table
+│   │   └── versions/                # Listed in migration order (see Section 6)
+│   │       ├── 19aacb750444_initial_schema.py                      # Adds moisture_readings.source
+│   │       ├── a1e374062d82_add_user_location.py                   # Adds users.location
+│   │       ├── 694107b5b327_add_plant_frost_sensitive.py           # Adds plants.frost_sensitive + backfill
+│   │       ├── 05bf360c2f26_add_token_version_to_users.py          # Adds users.token_version
+│   │       ├── d6a60869882b_add_containers_table.py                # Creates containers table
+│   │       ├── 783b7eac7150_migrate_beds_placements_to_inches_coords.py  # grid_row/col → inches coords
+│   │       ├── 4db54b5f92e1_add_heat_sensitive_to_plants_and_.py    # Adds plants.heat_sensitive + rainfall_logs
+│   │       └── 431e375d40c7_backfill_plant_heat_sensitive.py       # Data-only heat_sensitive backfill
 │   │
 │   ├── tests/
 │   │   ├── conftest.py              # Sets ENV/SECRET_KEY/JWT_SECRET_KEY/etc before any import
-│   │   ├── test_auth.py             # 40+ tests: register, login, lockout, protected routes
+│   │   ├── test_auth.py             # Register, login, lockout, protected routes
 │   │   ├── test_security_foundation.py  # Security headers, CORS, global error handler
-│   │   ├── test_signing.py          # 50+ tests: sign, verify, replay, FastAPI dependency
+│   │   ├── test_signing.py          # sign, verify, replay, FastAPI dependency
 │   │   ├── test_deployment.py       # Settings validation, startup check, systemd file assertions
 │   │   ├── test_rotate_keys.py      # Key rotation: no-op, single, multi, MultiFernet, errors
+│   │   ├── test_backup.py           # backup_db.py: archive contents, integrity, pruning, permissions
 │   │   ├── test_garden.py           # Bed/placement CRUD, auth, cross-user isolation
 │   │   ├── test_plants.py           # Plant catalog listing and zone filtering
 │   │   ├── test_moisture.py         # Moisture submit, list, latest; input validation
+│   │   ├── test_rainfall.py         # Rainfall submit, list, ownership, validation
 │   │   ├── test_fertilizer_log.py   # Fertilizer log CRUD and ownership
 │   │   ├── test_recommendations.py  # Recommendation engine rules and service
 │   │   ├── test_dashboard.py        # Dashboard aggregation
-│   │   ├── test_weather.py          # OWM integration, cache, frost, key priority
+│   │   ├── test_weather.py          # OWM integration, cache, frost/heat, key priority
 │   │   ├── test_heat.py             # Zone-number → heat stress alert threshold lookup
 │   │   ├── test_settings.py         # Settings read/patch, zone/location/api_key
-│   │   └── test_models.py           # ORM model integrity checks
+│   │   ├── test_models.py           # ORM model integrity checks
+│   │   ├── test_container.py        # Container ORM model: constraints, FKs, cascades
+│   │   ├── test_containers.py       # /containers API CRUD and ownership
+│   │   ├── test_geometry.py         # Pure geometry helpers (rect/circle overlap, bounds)
+│   │   ├── test_canvas_collision.py # Bed/container collision on create + update, cross-user
+│   │   └── test_rate_limiting.py    # Login/register/global limits, CORS on 429
 │   │
 │   ├── deploy/
-│   │   └── garden.service           # systemd unit file for Pi deployment
+│   │   ├── garden.service           # systemd unit file for the app (uvicorn, TLS, hardening)
+│   │   ├── garden-backup.service    # systemd oneshot unit that runs backup_db.py
+│   │   └── garden-backup.timer      # Daily timer for garden-backup.service (Persistent=true)
+│   ├── backup_db.py                 # VACUUM INTO snapshot + .env → gzip archive; prunes to 14
 │   ├── rotate_keys.py               # Three-phase Fernet key rotation CLI
 │   ├── requirements.txt             # Pinned Python dependencies
+│   ├── requirements-dev.txt         # Dev-only extras (pip-audit); includes requirements.txt
 │   ├── alembic.ini                  # Alembic config (DATABASE_URL loaded dynamically)
 │   ├── pytest.ini                   # testpaths=tests, asyncio_mode=auto
 │   ├── .env.example                 # Template for .env; all vars documented inline
-│   └── garden.db                    # SQLite database (gitignored in production)
+│   └── garden.db                    # SQLite database (gitignored; created on first run)
 │
 └── frontend/
     ├── src/
     │   ├── main.tsx                 # React StrictMode root mount
-    │   ├── App.tsx                  # Root component: token state, page routing (useState)
+    │   ├── App.tsx                  # Root component: auth state, page switching (useState)
+    │   ├── App.css                  # All application styles (single stylesheet)
+    │   ├── index.css                # CSS reset / base element styles
     │   ├── api/
-    │   │   ├── client.ts            # apiFetch() wrapper: auth header, 401 auto-logout
-    │   │   ├── auth.ts              # login(), register()
+    │   │   ├── client.ts            # apiFetch(): credentials:'include' + X-CSRF-Token header
+    │   │   ├── auth.ts              # login(), register(), logout(), getMe()
     │   │   ├── garden.ts            # beds + placements + plant catalog
+    │   │   ├── containers.ts        # listContainers(), create/update/deleteContainer()
     │   │   ├── moisture.ts          # submitReading(), listReadings(), getLatestReading()
+    │   │   ├── rainfall.ts          # submitRainfall(), listRainfall()
     │   │   ├── fertilizer.ts        # listFertilizerLogs(), createFertilizerLog(), deleteFertilizerLog()
     │   │   ├── settings.ts          # getSettings(), patchSettings()
     │   │   ├── weather.ts           # getWeather()
     │   │   └── dashboard.ts         # getDashboard()
-    │   └── components/
-    │       ├── LoginPage.tsx         # Username/password form
-    │       ├── RegisterPage.tsx      # Registration form
-    │       ├── DashboardPage.tsx     # Main view: weather, recommendations, bed summaries + moisture log
-    │       ├── GardenPage.tsx        # Bed list + per-bed placement editor
-    │       ├── BedCard.tsx           # Per-bed grid editor: add/move/remove plants
-    │       ├── SettingsPage.tsx      # Zone, location, OWM API key
-    │       ├── WeatherWidget.tsx     # Current conditions + 7-day forecast strip
-    │       ├── MoistureWidget.tsx    # Historical moisture chart for a bed
-    │       └── FertilizerLogPanel.tsx  # Fertilizer log list + add form
+    │   ├── lib/
+    │   │   ├── geometry.ts          # Shared overlap/bounds/resize-corner math for both canvases
+    │   │   └── geometry.test.ts     # Vitest unit tests for the geometry helpers
+    │   ├── components/
+    │   │   ├── LoginPage.tsx        # Username/password form
+    │   │   ├── RegisterPage.tsx     # Registration form
+    │   │   ├── DashboardPage.tsx    # Main view: weather, recommendations, bed summaries + logging
+    │   │   ├── GardenPage.tsx       # Bed list + per-bed placement editor
+    │   │   ├── GardenMapPage.tsx    # Whole-garden SVG canvas: place/drag/resize beds + containers
+    │   │   ├── BedCard.tsx          # Per-bed SVG canvas: add/drag/resize/remove plants
+    │   │   ├── SettingsPage.tsx     # Zone, location, OWM API key
+    │   │   ├── WeatherWidget.tsx    # Current conditions, frost/heat alerts, 7-day forecast strip
+    │   │   ├── MoistureWidget.tsx   # Latest moisture reading + inline log form for a bed
+    │   │   ├── RainfallLogForm.tsx  # Per-bed rainfall logging form (inches + optional date/time)
+    │   │   ├── FertilizerLogPanel.tsx  # Fertilizer log list + add form
+    │   │   └── __tests__/
+    │   │       ├── LoginPage.test.tsx     # Vitest + RTL; mocks api/auth login()
+    │   │       └── RegisterPage.test.tsx  # Vitest + RTL; mocks api/auth register()
+    │   ├── test/
+    │   │   └── setup.ts             # Vitest setup: jest-dom matchers + RTL cleanup
+    │   └── assets/                  # hero.png, react.svg, vite.svg
+    ├── public/                      # favicon.svg, icons.svg (served as-is)
     ├── index.html                   # Vite entry point
-    ├── vite.config.ts               # /api proxy → http://localhost:8000
-    ├── package.json                 # React 19, TypeScript 6, Vite 8
+    ├── vite.config.ts               # /api proxy → http://localhost:8000; Vitest `test` config
+    ├── eslint.config.js             # Flat config: js, typescript-eslint, react-hooks, react-refresh
+    ├── tsconfig.json                # Project references root
+    ├── tsconfig.app.json            # App compiler options (src/)
+    ├── tsconfig.node.json           # Compiler options for vite.config.ts
+    ├── .env.example                 # Optional VITE_API_URL override for the dev proxy
+    ├── README.md                    # Vite template readme (not project documentation)
+    ├── package.json                 # React 19, TypeScript 6, Vite 8, Vitest 4
     └── dist/                        # Production build output (gitignored)
 ```
 
@@ -279,9 +345,15 @@ Defines the FastAPI app with a lifespan context manager that:
 3. Creates all SQLAlchemy tables via `Base.metadata.create_all(bind=engine)`
 4. Seeds the plant catalog via `seed_plants(db)`
 
-Middleware registration order (outer → inner):
-- `SecurityHeadersMiddleware` (registered second, executes first in ASGI wrapping order)
-- `CORSMiddleware` (registered first, executes second)
+Middleware execution order on an inbound request (outermost first). Registration order in `main.py` is the reverse, since the first-added middleware ends up innermost:
+
+```
+SecurityHeadersMiddleware → CORSMiddleware → SlowAPIMiddleware → CSRFMiddleware → route handler
+```
+
+`CSRFMiddleware` is deliberately innermost so that its 403 responses still pass back out through `CORSMiddleware` and `SecurityHeadersMiddleware`, and therefore carry the correct cross-origin and security headers.
+
+`app.state.limiter` is set to the shared `slowapi` `Limiter` from `app/rate_limiting.py`, and a `RateLimitExceeded` exception handler returns a generic 429 `{"detail": "Too many requests. Please try again later."}` while logging the client IP under `garden.security`. The handler is deliberately sync (not `async`) so `SlowAPIMiddleware` can invoke it directly.
 
 The `RequestValidationError` handler strips the Pydantic `input` field (which contains the raw submitted value) before logging, so passwords and API keys never appear in logs. It returns the generic string `"Invalid request data."` to the client.
 
@@ -313,6 +385,14 @@ Tokens contain `sub` (user ID as string), `exp`, `iat`, and `type: "access"`. Al
 ### `app/middleware/security_headers.py` — Security headers
 
 A pure ASGI class (not a Starlette middleware subclass) that intercepts the `http.response.start` message and mutates its headers. It also wraps the inner app in a `try/except Exception` to catch unhandled exceptions that would otherwise bypass header injection via `ServerErrorMiddleware`.
+
+### `app/middleware/csrf.py` — CSRF protection
+
+Also a pure ASGI class. For any request whose method is in `{POST, PUT, PATCH, DELETE}` *and* which carries an `access_token` cookie, the `X-CSRF-Token` header must exactly match the `csrf_token` cookie value; a mismatch or missing header returns 403. Paths starting with `/auth/` are exempt — login, register, and logout have no established session to protect. Requests with no `access_token` cookie are passed through untouched (they will be rejected later by `get_current_user` instead).
+
+### `app/rate_limiting.py` — Rate limiting
+
+Exposes a module-level `slowapi` `Limiter` keyed by `get_remote_address`, with a default limit of `120/minute` — except when `ENV=test`, where the default list is empty. The `rate_limit(limit_string)` decorator applies a per-route limit normally and becomes a no-op pass-through in test mode, so the suite can hammer endpoints without tripping limits. Per-route limits in use: `10/minute` on `/auth/login`, `5/hour` on `/auth/register`.
 
 ### `app/signing.py` — HMAC request signing
 
@@ -349,6 +429,10 @@ Key resolution priority (in `service.py`):
 `owm.py` makes two sequential calls: geocoding API (location string → lat/lon) then One Call 3.0 (current + 8-day daily). All outbound requests carry HMAC signing headers via `_signer` (though OWM ignores them — the signing discipline is applied uniformly to all external calls). The timeout is 10 s. Any exception is caught by the service layer and returned as `available=False, reason="api_error"`.
 
 `cache.py` is an in-process, thread-safe `dict`-backed cache with a 1-hour TTL keyed by user ID. It survives concurrent requests within a single process but does not survive restarts.
+
+On the frontend, `WeatherWidget.tsx` renders the current conditions plus a 7-day forecast strip. It shows a frost-alert banner when `frost_alert` is set and a separate, warm-coloured heat-alert banner when `heat_alert` is set, each quoting the relevant zone threshold. Each forecast card carries a `frost risk` badge, a `heat risk` badge, or both (a day can trip both flags), and shows that day's precipitation — `precip_mm` converted to inches alongside `pop` as a percentage — only when `precip_mm > 0` or `pop >= 0.2`.
+
+Rainfall is logged from the dashboard: each bed's summary card renders a `RainfallLogForm` (amount in inches plus an optional date/time defaulting to now) which `POST`s to `/beds/{bed_id}/rainfall`. On success it re-fetches `/dashboard`, so a logged rain event can immediately flip a `"water"` recommendation to `"no_water_rain"`. Note that the moisture logger on the same card does *not* trigger that refresh — it only updates its own badge, so recommendations go stale until the next page load (see [Known Limitations](#13-known-limitations--future-work)).
 
 ### `app/sensors/` — Sensor abstraction
 
@@ -490,7 +574,7 @@ notes          TEXT     NULLABLE
 created_at     DATETIME NOT NULL
 ```
 
-Containers are freestanding pots/planters that are not tied to any Bed. They get their own position on the whole-garden canvas (canvas UI is a future feature; this table is data-layer only).
+Containers are freestanding pots/planters that are not tied to any Bed. They get their own position on the whole-garden canvas, which is rendered and edited by `GardenMapPage.tsx` (place, drag, resize, edit, delete).
 
 ### Entity relationships
 
@@ -515,10 +599,12 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 | `a1e374062d82` | Added `users.location` (nullable) |
 | `694107b5b327` | Added `plants.frost_sensitive` (server_default `0`); backfilled 16 frost-sensitive plants |
 | `05bf360c2f26` | Added `users.token_version` for session revocation |
-| `4db54b5f92e1` | Added `plants.heat_sensitive` (server_default `0`); created `rainfall_logs` table |
-| `d6a60869882b` | Added `containers` table (freestanding pots/planters, data-layer only) |
+| `d6a60869882b` | Added `containers` table (freestanding pots/planters) |
 | `783b7eac7150` | Migrated `beds` and `plant_placements` from grid_row/grid_col to inches-based CAD coordinates |
+| `4db54b5f92e1` | Added `plants.heat_sensitive` (server_default `0`); created `rainfall_logs` table |
 | `431e375d40c7` | Data only, no schema change; backfilled 10 heat-sensitive plants |
+
+The table is in `down_revision` chain order (`19aacb750444` → … → `431e375d40c7`), which is the order `alembic upgrade head` applies them.
 
 The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
 
@@ -575,7 +661,7 @@ Invalid `zone` query param returns 422.
 | `PUT` | `/beds/{bed_id}/placements/{placement_id}` | Yes | `PlacementUpdate` | `200 PlacementResponse` |
 | `DELETE` | `/beds/{bed_id}/placements/{placement_id}` | Yes | — | `204` |
 
-**`BedCreate`**: `{name: str (1–200 chars, trimmed), notes?: str (max 2000)}`.
+**`BedCreate`**: `{name: str (1–200 chars, trimmed), width_inches: float (>0), height_inches: float (>0), x_inches: float (≥0, default 0.0), y_inches: float (≥0, default 0.0), notes?: str (max 2000)}`.
 
 **`PlacementCreate`**: `{plant_id: int (>0), x_inches: float (≥0), y_inches: float (≥0), width_inches: float (>0), height_inches: float (>0), shape: "rectangle"|"circle", planted_date: date, notes?: str (max 2000)}`.
 
@@ -598,7 +684,7 @@ Accessing another user's bed returns 404 (not 403) to avoid leaking existence.
 
 **`ContainerResponse`** includes `plant_name` (joined from `plants` table, not a stored column; `null` when the container has no plant). Never includes `user_id`.
 
-Containers are freestanding pots/planters — not tied to any Bed. They have their own `x_inches`/`y_inches` position on the whole-garden canvas. Creating or updating a bed or container checks for collisions against every other bed and container the user owns (not just other containers); an overlap returns `409` naming the conflicting entity. If `x_inches`/`y_inches` are omitted on create, a free position is auto-placed instead of defaulting to `(0, 0)`. There is still no bounds check — the canvas itself is unbounded by design.
+Containers are freestanding pots/planters — not tied to any Bed. They have their own `x_inches`/`y_inches` position on the whole-garden canvas (`GardenMapPage.tsx`). Creating or updating a bed or container checks for collisions against every other bed and container the user owns (not just other containers); an overlap returns `409` naming the conflicting entity. If `x_inches`/`y_inches` are omitted on create, a free position is auto-placed instead of defaulting to `(0, 0)`. There is still no bounds check — the canvas itself is unbounded by design.
 
 ### Moisture (`/beds/{bed_id}/moisture`)
 
@@ -674,7 +760,7 @@ Each `Recommendation` has `kind` (`"water"|"no_water_rain"|"cover_frost"|"heat_s
 
 `DashboardResponse` is a superset of the recommendations response — it adds `beds: BedSummary[]` where each `BedSummary` includes the latest `MoistureSummary` and the list of `PlacementResponse` objects. Designed to power the main dashboard view with a single HTTP request.
 
-Query strategy: one `selectinload` query for beds + placements + plant names, then two aggregate subqueries for latest moisture and fertilizer, then one weather fetch — total of 4 DB round trips and at most 1 OWM call (cache hit is 0).
+Query strategy: one `selectinload` query for beds + placements + plant names, then three grouped aggregate queries (latest moisture per bed, recent rainfall per bed, latest fertilizer per placement), then one weather fetch — a fixed number of DB round trips regardless of bed/placement count, and at most 1 OWM call (cache hit is 0).
 
 ---
 
@@ -871,12 +957,11 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 
 ## 10. Testing
 
-**Frontend testing Conventions**
-Vitest + React Testing Library, configured in `vite.config.ts` under the `test` key. No global test APIs - import `describe`/`it`/`expect`/`vi` explicity from `vitest`. For components that call and API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file. Components that fetch on mount (e.g. `MoistureWidget`) need a different approach - not yet established; decide before testing the first such component, rather than letting each prompt improvise its own parrter. 
+### Backend
 
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
-**Total collected**: **474 tests** across 14 test files.
+**Total collected**: **675 tests** across 22 test files.
 
 **Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
 
@@ -891,7 +976,13 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_signing.py` | `sign()` header structure, `verify()` accept/reject (expired past/future, wrong key, bad timestamp, tampered sig, wrong endpoint, wrong method, different secrets, replay, nonce not consumed on bad sig), anomaly logging, FastAPI dependency integration |
 | `test_deployment.py` | Settings validator (production requires both SSL paths), `check_production_https` (missing cert/key/both, files exist, dev/test no-op, error message content), systemd service file assertions (13 assertions on directives), production endpoint policy (docs/redoc/crash absent) |
 | `test_rotate_keys.py` | No-op rotation, single key plaintext preservation, old key cannot decrypt new ciphertext, no .tmp file left behind, multiple users, MultiFernet chain, repeated rotation, DB failure rollback (transition state in .env), missing .env/key error exits |
+| `test_backup.py` | `backup_db.py`: archive contents (db + .env), `VACUUM INTO` integrity failure handling, retention pruning to 14, `700`/`600` permissions on dir and archives |
+| `test_rate_limiting.py` | `10/minute` login limit, `5/hour` register limit, `120/minute` global default, CORS headers present on the 429 response |
 | `test_garden.py` | Bed CRUD, auth on all routes, cross-user isolation (can't read/modify other user's beds), placement CRUD, position conflict (409), cascade delete |
+| `test_geometry.py` | Pure geometry helpers: rect/rect, circle/circle, rect/circle overlap, dispatch by shape, `fits_within_bounds` |
+| `test_canvas_collision.py` | Bed/container collision on create and update, cross-user isolation, auto-placement when position omitted |
+| `test_container.py` | Container ORM model: creation, nullable plant, CHECK constraints, FK enforcement, cascades, relationships |
+| `test_containers.py` | `/containers` API: create, list, update, delete, ownership |
 | `test_plants.py` | List all plants, zone filter |
 | `test_moisture.py` | Submit reading, list readings with limit, get latest (null/present), input validation (out-of-range moisture_pct, future read_at) |
 | `test_rainfall.py` | Submit log, list logs with limit, ownership isolation, cascade delete, input validation (negative rainfall_in, future logged_at) |
@@ -903,18 +994,38 @@ Vitest + React Testing Library, configured in `vite.config.ts` under the `test` 
 | `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
 | `test_models.py` | ORM model field integrity |
 
-### Running tests
+### Running backend tests
 
 ```bash
 cd backend
 source .venv/bin/activate
-pytest                    # run all 474 tests
+pytest                    # run all 675 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
 ```
 
 `conftest.py` sets all required env vars (`ENV=test`, `SECRET_KEY`, `JWT_SECRET_KEY`, `FIELD_ENCRYPTION_KEY`, `DATABASE_URL=sqlite:///:memory:`, etc.) before any app module is imported, so no `.env` file is needed to run the test suite.
+
+### Frontend
+
+**Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
+
+**Total collected**: **37 tests** across 3 test files.
+
+| File | What's covered |
+|------|----------------|
+| `src/lib/geometry.test.ts` | `fitsWithinBounds`, `shapesOverlap` (rect/rect, circle/circle, rect/circle), `resizeCorner` |
+| `src/components/__tests__/LoginPage.test.tsx` | Renders fields + button, `successMessage` with `role="status"`, calls `onLogin` on success, renders `ApiError` with `role="alert"` without calling `onLogin`; mocks `api/auth` `login()` |
+| `src/components/__tests__/RegisterPage.test.tsx` | Renders fields + button, client-side password-mismatch guard (no `register()` call), calls `onRegistered` with trimmed username, renders `ApiError` with `role="alert"`; mocks `api/auth` `register()` |
+
+```bash
+cd frontend
+npm test                  # run all 37 tests once (vitest run)
+npm run test:watch        # re-run on change (vitest)
+```
+
+**Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file, as both existing component tests do. Components that fetch on mount (e.g. `MoistureWidget`, `WeatherWidget`, `DashboardPage`) have no tests yet and no established pattern for mocking the mount fetch — decide on one approach before testing the first such component rather than improvising per file.
 
 ---
 
@@ -980,7 +1091,14 @@ npm run dev     # Vite dev server on http://localhost:5173
 ```bash
 cd backend
 source .venv/bin/activate
-pytest          # all 474 tests; no .env required
+pytest          # all 675 tests; no .env required
+```
+
+```bash
+cd frontend
+npm test            # all 37 tests once
+npm run test:watch  # re-run on change
+npm run lint        # ESLint (currently reports 6 known errors — see Section 13)
 ```
 
 ### Development vs production behaviour differences
@@ -1265,7 +1383,7 @@ python backup_db.py
    ```bash
    cp /tmp/garden.db /opt/garden-dashboard/backend/garden.db
    cp /tmp/.env      /opt/garden-dashboard/backend/.env
-   sude chown garden:garden /opt/garden-dashboard/backend/garden.db /opt/garden-dashboard/backend/.env
+   sudo chown garden:garden /opt/garden-dashboard/backend/garden.db /opt/garden-dashboard/backend/.env
    chmod 600 /opt/garden-dashboard/backend/.env
    ```
 
@@ -1300,7 +1418,11 @@ python backup_db.py
 
 **No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
 
-**No frontend tests.** The React components have no automated tests. The API layer (`frontend/src/api/`) is not tested.
+**Partial frontend test coverage.** Vitest + React Testing Library are configured and 37 tests pass across 3 files (`src/lib/geometry.test.ts`, `LoginPage.test.tsx`, `RegisterPage.test.tsx`). Everything else is untested: the `src/api/` layer has no tests, and no component that fetches on mount or uses the interact.js canvases (`DashboardPage`, `WeatherWidget`, `MoistureWidget`, `RainfallLogForm`, `BedCard`, `GardenMapPage`, `GardenPage`, `SettingsPage`, `FertilizerLogPanel`) is covered.
+
+**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~880, and between them they hold most of the app's `useState` and all of its `useRef` calls. Several of those refs exist purely to mirror state or props (and in one case a function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. `useCallback`/`useMemo` are not used anywhere. Navigation is in-memory `useState` in `App.tsx` with no URL routing, so a page reload always returns to the Dashboard and no view is linkable. Data fetching is hand-rolled per component with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. The `Plant` TypeScript interface in `src/api/garden.ts` is missing the `heat_sensitive` field the backend returns. `npm run lint` currently reports 6 errors: 4 are a stale `jsx-a11y/no-autofocus` disable comment referencing a rule that isn't registered (the plugin is not installed), and 2 are `loadAll` being used before its declaration in `GardenPage.tsx` and `GardenMapPage.tsx`.
+
+**Moisture logging does not refresh recommendations.** Logging a moisture reading from the dashboard updates only that bed's badge; it does not re-fetch `/dashboard`, so recommendations remain stale until the next page load. The rainfall form on the same card does refresh.
 
 **Sensor support is manual only.** The `MoistureSensor` ABC is in place but only `ManualSensor` is implemented. Integrating a hardware sensor (e.g. Xiaomi Mi Flora BLE) requires implementing the ABC and calling `set_sensor()` at startup.
 
@@ -1308,9 +1430,10 @@ python backup_db.py
 
 ### Potential future work
 
+- **Frontend refactor** — introduce URL routing, split `GardenMapPage.tsx` and `BedCard.tsx`, extract shared hooks for fetching and drag/resize, remove the stale-closure ref workarounds, and extend Vitest coverage to the API layer and fetch-on-mount components
+- **UI redesign**
+- **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
 - Sensor hardware integration (BLE polling loop, background task)
-- Frontend test suite (Vitest + React Testing Library)
-- GitHub Actions CI (run `pytest` on push/PR)
+- Push notifications for high-priority recommendations (e.g. frost alert)
 - Alembic migrations for any future schema additions (rather than `create_all` for new tables)
 - Multi-user household support with shared beds (currently each user's beds are fully isolated)
-- Push notifications for high-priority recommendations (e.g. frost alert)
