@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   getDashboard,
   type DashboardData,
@@ -16,7 +17,6 @@ import { moistureLevel, LEVEL_LABELS } from '../lib/moisture'
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -227,7 +227,8 @@ function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfall
 
 // ── Main DashboardPage ────────────────────────────────────────────────────────
 
-export default function DashboardPage({ onLogout, onNavigate }: Props) {
+export default function DashboardPage({ onLogout }: Props) {
+  const navigate = useNavigate()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -267,13 +268,13 @@ export default function DashboardPage({ onLogout, onNavigate }: Props) {
       <header className="topbar">
         <span className="topbar-title">🌱 Garden Dashboard</span>
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => onNavigate('garden')}>
+          <button className="btn-ghost" onClick={() => navigate('/garden')}>
             Garden
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('garden-map')}>
+          <button className="btn-ghost" onClick={() => navigate('/garden-map')}>
             Garden Map
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('settings')}>
+          <button className="btn-ghost" onClick={() => navigate('/settings')}>
             Settings
           </button>
           <button className="btn-ghost" onClick={onLogout}>
@@ -296,7 +297,7 @@ export default function DashboardPage({ onLogout, onNavigate }: Props) {
             <section className="dash-section">
               <div className="dash-beds-header">
                 <h2>Beds</h2>
-                <button className="btn-ghost" onClick={() => onNavigate('garden')} style={{ fontSize: '.875rem' }}>
+                <button className="btn-ghost" onClick={() => navigate('/garden')} style={{ fontSize: '.875rem' }}>
                   Edit layout →
                 </button>
               </div>
@@ -304,7 +305,7 @@ export default function DashboardPage({ onLogout, onNavigate }: Props) {
               {data.beds.length === 0 ? (
                 <div className="garden-empty">
                   <p>No beds yet — go to the Garden page to add your first bed.</p>
-                  <button className="btn-primary" onClick={() => onNavigate('garden')}>
+                  <button className="btn-primary" onClick={() => navigate('/garden')}>
                     Open Garden
                   </button>
                 </div>

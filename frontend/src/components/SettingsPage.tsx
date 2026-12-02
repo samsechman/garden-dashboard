@@ -1,13 +1,14 @@
 import { useState, useEffect, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { getSettings, patchSettings, VALID_ZONES, type SettingsData } from '../api/settings'
 import { ApiError } from '../api/client'
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
-export default function SettingsPage({ onLogout, onNavigate }: Props) {
+export default function SettingsPage({ onLogout }: Props) {
+  const navigate = useNavigate()
   const [data, setData] = useState<SettingsData | null>(null)
   const [zone, setZone] = useState('6a')
   const [location, setLocation] = useState('')
@@ -71,9 +72,9 @@ export default function SettingsPage({ onLogout, onNavigate }: Props) {
       <header className="topbar">
         <span className="topbar-title">🌱 Garden Dashboard</span>
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => onNavigate('dashboard')}>Dashboard</button>
-          <button className="btn-ghost" onClick={() => onNavigate('garden')}>Garden</button>
-          <button className="btn-ghost" onClick={() => onNavigate('garden-map')}>Garden Map</button>
+          <button className="btn-ghost" onClick={() => navigate('/')}>Dashboard</button>
+          <button className="btn-ghost" onClick={() => navigate('/garden')}>Garden</button>
+          <button className="btn-ghost" onClick={() => navigate('/garden-map')}>Garden Map</button>
           <button className="btn-ghost" onClick={onLogout}>Sign out</button>
         </nav>
       </header>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { type User, logout, getMe } from './api/auth'
 import LoginPage from './components/LoginPage'
 import RegisterPage from './components/RegisterPage'
@@ -8,13 +9,12 @@ import GardenMapPage from './components/GardenMapPage'
 import DashboardPage from './components/DashboardPage'
 import './App.css'
 
-type Page = 'dashboard' | 'garden' | 'garden-map' | 'settings'
 type AuthView = 'login' | 'register'
 
 export default function App() {
+  const navigate = useNavigate()
   const [user, setUser] = useState<User | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
-  const [page, setPage] = useState<Page>('dashboard')
   const [authView, setAuthView] = useState<AuthView>('login')
   const [registered, setRegistered] = useState<{ username: string } | null>(null)
 
@@ -27,7 +27,9 @@ export default function App() {
 
   function handleLogin(loggedInUser: User) {
     setUser(loggedInUser)
-    setPage('dashboard')
+    // Always land on the dashboard after login, whatever URL was left behind
+    // (e.g. the page the user was on when they logged out).
+    navigate('/', { replace: true })
     setRegistered(null)
   }
 
@@ -74,17 +76,13 @@ export default function App() {
     )
   }
 
-  if (page === 'settings') {
-    return <SettingsPage onLogout={handleLogout} onNavigate={setPage} />
-  }
-
-  if (page === 'garden') {
-    return <GardenPage onLogout={handleLogout} onNavigate={setPage} />
-  }
-
-  if (page === 'garden-map') {
-    return <GardenMapPage onLogout={handleLogout} onNavigate={setPage} />
-  }
-
-  return <DashboardPage onLogout={handleLogout} onNavigate={setPage} />
+  return (
+    <Routes>
+      <Route path="/" element={<DashboardPage onLogout={handleLogout} />} />
+      <Route path="/garden" element={<GardenPage onLogout={handleLogout} />} />
+      <Route path="/garden-map" element={<GardenMapPage onLogout={handleLogout} />} />
+      <Route path="/settings" element={<SettingsPage onLogout={handleLogout} />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, type MouseEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import interact from 'interactjs'
 import { listBeds, createBed, updateBed, listPlants, type Bed, type Plant } from '../api/garden'
 import {
@@ -13,7 +14,6 @@ import { shapesOverlap, resizeCorner, type Shape, type ResizeCorner } from '../l
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
 const SCALE = 2 // pixels per inch
@@ -66,7 +66,8 @@ function findMapConflict(
   )
 }
 
-export default function GardenMapPage({ onLogout, onNavigate }: Props) {
+export default function GardenMapPage({ onLogout }: Props) {
+  const navigate = useNavigate()
   const [beds, setBeds] = useState<Bed[]>([])
   const [containers, setContainers] = useState<Container[]>([])
   const [plants, setPlants] = useState<Plant[]>([])
@@ -516,13 +517,13 @@ export default function GardenMapPage({ onLogout, onNavigate }: Props) {
       <header className="topbar">
         <span className="topbar-title">🌱 Garden Dashboard</span>
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => onNavigate('dashboard')}>
+          <button className="btn-ghost" onClick={() => navigate('/')}>
             Dashboard
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('garden')}>
+          <button className="btn-ghost" onClick={() => navigate('/garden')}>
             Garden
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('settings')}>
+          <button className="btn-ghost" onClick={() => navigate('/settings')}>
             Settings
           </button>
           <button className="btn-ghost" onClick={onLogout}>

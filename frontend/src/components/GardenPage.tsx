@@ -1,4 +1,5 @@
 import { useState, useEffect, type KeyboardEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   listBeds,
   createBed,
@@ -13,10 +14,10 @@ import WeatherWidget from './WeatherWidget'
 
 interface Props {
   onLogout: () => void
-  onNavigate: (page: 'dashboard' | 'garden' | 'garden-map' | 'settings') => void
 }
 
-export default function GardenPage({ onLogout, onNavigate }: Props) {
+export default function GardenPage({ onLogout }: Props) {
+  const navigate = useNavigate()
   const [beds, setBeds] = useState<BedWithPlacements[]>([])
   const [plants, setPlants] = useState<Plant[]>([])
   const [loading, setLoading] = useState(true)
@@ -113,13 +114,13 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
       <header className="topbar">
         <span className="topbar-title">🌱 Garden Dashboard</span>
         <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => onNavigate('dashboard')}>
+          <button className="btn-ghost" onClick={() => navigate('/')}>
             Dashboard
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('garden-map')}>
+          <button className="btn-ghost" onClick={() => navigate('/garden-map')}>
             Garden Map
           </button>
-          <button className="btn-ghost" onClick={() => onNavigate('settings')}>
+          <button className="btn-ghost" onClick={() => navigate('/settings')}>
             Settings
           </button>
           <button className="btn-ghost" onClick={onLogout}>
