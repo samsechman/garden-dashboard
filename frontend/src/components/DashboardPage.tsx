@@ -10,6 +10,7 @@ import {
 import { submitReading } from '../api/moisture'
 import { ApiError } from '../api/client'
 import WeatherWidget from './WeatherWidget'
+import RainfallLogForm from './RainfallLogForm'
 
 interface Props {
   onLogout: () => void
@@ -228,7 +229,7 @@ function MoistureCell({ bedId, initial }: MoistureCellProps) {
 
 // ── Bed summary card ──────────────────────────────────────────────────────────
 
-function BedSummaryCard({ bed }: { bed: BedSummary }) {
+function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfallLogged: () => void }) {
   return (
     <div className="card dash-bed-card">
       <div className="dash-bed-header">
@@ -237,6 +238,7 @@ function BedSummaryCard({ bed }: { bed: BedSummary }) {
       </div>
 
       <MoistureCell bedId={bed.id} initial={bed.moisture} />
+      <RainfallLogForm bedId={bed.id} onLogged={onRainfallLogged} />
 
       {bed.placements.length > 0 ? (
         <ul className="dash-plant-list">
@@ -267,6 +269,16 @@ export default function DashboardPage({ onLogout, onNavigate }: Props) {
       .catch(() => setError('Failed to load dashboard. Please refresh.'))
       .finally(() => setLoading(false))
   }, [])
+
+  // Re-fetches the whole dashboard so recommendations reflect newly logged
+  // rainfall (e.g. a "water" rec turning into "no_water_rain").
+  async function refreshDashboard() {
+    try {
+      setData(await getDashboard())
+    } catch {
+      // Leave existing data in place; the user's log action already succeeded.
+    }
+  }
 
   if (loading) {
     return (
@@ -330,7 +342,7 @@ export default function DashboardPage({ onLogout, onNavigate }: Props) {
               ) : (
                 <div className="dash-beds-grid">
                   {data.beds.map(bed => (
-                    <BedSummaryCard key={bed.id} bed={bed} />
+                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refreshDashboard} />
                   ))}
                 </div>
               )}
