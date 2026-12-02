@@ -12,6 +12,7 @@ import {
 } from '../api/garden'
 import { ApiError } from '../api/client'
 import { fitsWithinBounds, shapesOverlap, resizeCorner, type Shape, type ResizeCorner } from '../lib/geometry'
+import { todayISO } from '../lib/dates'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
 
@@ -40,15 +41,6 @@ const PALETTE = [
 
 function colorFor(id: number): string {
   return PALETTE[id % PALETTE.length]
-}
-
-function todayISO(): string {
-  const d = new Date()
-  return [
-    d.getFullYear(),
-    String(d.getMonth() + 1).padStart(2, '0'),
-    String(d.getDate()).padStart(2, '0'),
-  ].join('-')
 }
 
 export default function BedCard({ bed, plants, onDelete, onRename }: Props) {

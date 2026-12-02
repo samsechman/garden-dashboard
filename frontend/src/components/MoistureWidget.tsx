@@ -1,38 +1,11 @@
 import { useState, useEffect } from 'react'
 import { getLatestReading, submitReading, type MoistureReading } from '../api/moisture'
 import { ApiError } from '../api/client'
+import { moistureLevel, LEVEL_LABELS } from '../lib/moisture'
+import { fmtRelative } from '../lib/dates'
 
 interface Props {
   bedId: number
-}
-
-type MoistureLevel = 'dry' | 'low' | 'good' | 'wet'
-
-function moistureLevel(pct: number): MoistureLevel {
-  if (pct < 25) return 'dry'
-  if (pct < 50) return 'low'
-  if (pct < 75) return 'good'
-  return 'wet'
-}
-
-const LEVEL_LABELS: Record<MoistureLevel, string> = {
-  dry:  'Dry',
-  low:  'Low',
-  good: 'Good',
-  wet:  'Wet',
-}
-
-function fmtRelative(iso: string): string {
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return ''
-  const diffMs = Date.now() - d.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  if (diffMins < 1) return 'just now'
-  if (diffMins < 60) return `${diffMins}m ago`
-  const diffHrs = Math.floor(diffMins / 60)
-  if (diffHrs < 24) return `${diffHrs}h ago`
-  const diffDays = Math.floor(diffHrs / 24)
-  return `${diffDays}d ago`
 }
 
 export default function MoistureWidget({ bedId }: Props) {

@@ -11,6 +11,8 @@ import { submitReading } from '../api/moisture'
 import { ApiError } from '../api/client'
 import WeatherWidget from './WeatherWidget'
 import RainfallLogForm from './RainfallLogForm'
+import { fmtMonthDay, fmtRelative } from '../lib/dates'
+import { moistureLevel, LEVEL_LABELS } from '../lib/moisture'
 
 interface Props {
   onLogout: () => void
@@ -18,39 +20,6 @@ interface Props {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-type MoistureLevel = 'dry' | 'low' | 'good' | 'wet'
-
-function moistureLevel(pct: number): MoistureLevel {
-  if (pct < 25) return 'dry'
-  if (pct < 50) return 'low'
-  if (pct < 75) return 'good'
-  return 'wet'
-}
-
-const LEVEL_LABELS: Record<MoistureLevel, string> = {
-  dry: 'Dry',
-  low: 'Low',
-  good: 'Good',
-  wet: 'Wet',
-}
-
-function fmtRelative(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
-}
-
-function fmtDate(iso: string): string {
-  return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })
-}
 
 const REC_KIND_ICONS: Record<string, string> = {
   water: '💧',
@@ -245,7 +214,7 @@ function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfall
           {bed.placements.map(p => (
             <li key={p.id} className="dash-plant-item">
               <span className="dash-plant-name">{p.plant_name}</span>
-              <span className="dash-plant-date">planted {fmtDate(p.planted_date)}</span>
+              <span className="dash-plant-date">planted {fmtMonthDay(p.planted_date)}</span>
             </li>
           ))}
         </ul>

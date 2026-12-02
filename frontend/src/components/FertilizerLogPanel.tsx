@@ -7,6 +7,7 @@ import {
 } from '../api/fertilizer'
 import { ApiError } from '../api/client'
 import type { Plant, Placement } from '../api/garden'
+import { todayISO, fmtMonthDayYear } from '../lib/dates'
 
 interface Props {
   bedId: number
@@ -15,20 +16,6 @@ interface Props {
 }
 
 const UNITS = ['oz', 'g', 'lb', 'kg', 'tbsp', 'tsp', 'ml', 'L', 'cups']
-
-function todayISO(): string {
-  const d = new Date()
-  return [
-    d.getFullYear(),
-    String(d.getMonth() + 1).padStart(2, '0'),
-    String(d.getDate()).padStart(2, '0'),
-  ].join('-')
-}
-
-function fmtDate(iso: string): string {
-  const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
 
 function nextDueLabel(logs: FertilizerLog[], intervalDays: number): string | null {
   if (intervalDays === 0 || logs.length === 0) return null
@@ -265,7 +252,7 @@ export default function FertilizerLogPanel({ bedId, placement, plant }: Props) {
             <div className="fert-log-list">
               {logs.map(log => (
                 <div key={log.id} className="fert-log-entry">
-                  <span className="fert-log-date">{fmtDate(log.applied_date)}</span>
+                  <span className="fert-log-date">{fmtMonthDayYear(log.applied_date)}</span>
                   <span className="fert-log-product">{log.product_name}</span>
                   {log.quantity != null && (
                     <span className="fert-log-qty">
