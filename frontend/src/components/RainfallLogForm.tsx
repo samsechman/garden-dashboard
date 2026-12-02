@@ -69,7 +69,12 @@ export default function RainfallLogForm({ bedId, onLogged }: Props) {
         <button
           type="button"
           className="btn-ghost rainfall-log-btn"
-          onClick={() => { setLogging(l => !l); setError(null); setSuccess(false) }}
+          onClick={() => {
+            if (!logging) setLoggedAt(nowLocalInputValue())
+            setLogging(l => !l)
+            setError(null)
+            setSuccess(false)
+          }}
           disabled={busy}
         >
           {logging ? 'Cancel' : 'Log'}

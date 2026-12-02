@@ -323,7 +323,9 @@ garden-dashboard/
     │   │   ├── FertilizerLogPanel.tsx  # Fertilizer log list + add form
     │   │   └── __tests__/
     │   │       ├── LoginPage.test.tsx     # Vitest + RTL; mocks api/auth login()
-    │   │       └── RegisterPage.test.tsx  # Vitest + RTL; mocks api/auth register()
+    │   │       ├── RegisterPage.test.tsx  # Vitest + RTL; mocks api/auth register()
+    │   │       ├── RainfallLogForm.test.tsx  # Validation, submit/onLogged, pending state; mocks api/rainfall
+    │   │       └── MoistureWidget.test.tsx   # Fetch-on-mount pattern: loading → reading, log + errors; mocks api/moisture
     │   ├── test/
     │   │   └── setup.ts             # Vitest setup: jest-dom matchers + RTL cleanup
     │   └── assets/                  # hero.png, react.svg, vite.svg
@@ -439,7 +441,7 @@ Key resolution priority (in `service.py`):
 
 On the frontend, `WeatherWidget.tsx` renders the current conditions plus a 7-day forecast strip. It shows a frost-alert banner when `frost_alert` is set and a separate, warm-coloured heat-alert banner when `heat_alert` is set, each quoting the relevant zone threshold. Each forecast card carries a `frost risk` badge, a `heat risk` badge, or both (a day can trip both flags), and shows that day's precipitation — `precip_mm` converted to inches alongside `pop` as a percentage — only when `precip_mm > 0` or `pop >= 0.2`.
 
-Rainfall is logged from the dashboard: each bed's summary card renders a `RainfallLogForm` (amount in inches plus an optional date/time defaulting to now) which `POST`s to `/beds/{bed_id}/rainfall`. On success it re-fetches `/dashboard`, so a logged rain event can immediately flip a `"water"` recommendation to `"no_water_rain"`. Note that the moisture logger on the same card does *not* trigger that refresh — it only updates its own badge, so recommendations go stale until the next page load (see [Known Limitations](#13-known-limitations--future-work)).
+Rainfall is logged from the dashboard: each bed's summary card renders a `RainfallLogForm` (amount in inches plus an optional date/time that defaults to the current time each time the form is opened) which `POST`s to `/beds/{bed_id}/rainfall`. On success it re-fetches `/dashboard`, so a logged rain event can immediately flip a `"water"` recommendation to `"no_water_rain"`. Note that the moisture logger on the same card does *not* trigger that refresh — it only updates its own badge, so recommendations go stale until the next page load (see [Known Limitations](#13-known-limitations--future-work)).
 
 ### `app/sensors/` — Sensor abstraction
 
@@ -453,6 +455,15 @@ Three-phase atomic rotation script (see [Fernet key rotation](#fernet-key-rotati
 3. Writes only `NEW` to `.env` — old key is retired
 
 Writes to `.env` use `os.replace()` on a `.tmp` sibling for atomicity.
+
+### Frontend shared code — `src/hooks/` and `src/lib/`
+
+`src/hooks/useAsync.ts` exports `useAsync(load, deps)`, which returns `{ data, loading, error, refetch }`. It calls `load()` on mount and whenever a value in `deps` changes (like `useEffect`); `refetch()` runs it again. Only the most recent request may update state, so results from a superseded request, from before unmount, or from StrictMode's first effect run are dropped. `data` is kept while reloading and after a failed reload. `error` is the `ApiError` message, or `'Failed to load.'` for anything else. `WeatherWidget` uses it; `SettingsPage` and the other components still manage their own loading/error state with `useState` + `useEffect`.
+
+`src/lib/` holds the shared pure-function modules, each with its own Vitest file:
+- `geometry.ts` — overlap, bounds, and corner-resize math used by both SVG canvases (`BedCard`, `GardenMapPage`)
+- `dates.ts` — `todayISO()` (local `YYYY-MM-DD`), `fmtRelative()` ("5m ago"), `fmtMonthDay()` / `fmtMonthDayYear()`
+- `moisture.ts` — `moistureLevel()` thresholds (dry < 25 ≤ low < 50 ≤ good < 75 ≤ wet) and `LEVEL_LABELS`
 
 ---
 
@@ -1018,7 +1029,7 @@ pytest -k "lockout"       # by keyword
 
 **Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
 
-**Total collected**: **64 tests** across 6 test files.
+**Total collected**: **78 tests** across 8 test files.
 
 | File | What's covered |
 |------|----------------|
@@ -1028,14 +1039,16 @@ pytest -k "lockout"       # by keyword
 | `src/hooks/useAsync.test.ts` | Loading → data; `ApiError` message vs generic `'Failed to load.'`; `refetch()` reloads and keeps previous data meanwhile; a slower earlier request (after a deps change or `refetch()`) doesn't overwrite a newer one; StrictMode double effect; no console error after unmount (React 19 ignores post-unmount `setState` silently, so the race tests are what actually exercise the cancel flag) |
 | `src/components/__tests__/LoginPage.test.tsx` | Renders fields + button, `successMessage` with `role="status"`, calls `onLogin` on success, renders `ApiError` with `role="alert"` without calling `onLogin`; mocks `api/auth` `login()` |
 | `src/components/__tests__/RegisterPage.test.tsx` | Renders fields + button, client-side password-mismatch guard (no `register()` call), calls `onRegistered` with trimmed username, renders `ApiError` with `role="alert"`; mocks `api/auth` `register()` |
+| `src/components/__tests__/RainfallLogForm.test.tsx` | Form toggles open/closed; empty, negative, and future-time entries rejected inline with no API call; valid submit sends `{ rainfall_in, logged_at }` (local time → ISO), calls `onLogged` once, shows "Logged ✓"; `ApiError` message shown without `onLogged`; Save disabled ("Saving…") while pending; "When" defaults to the current time each time the form is opened |
+| `src/components/__tests__/MoistureWidget.test.tsx` | Loading marker → latest reading with level label and relative age; "No readings yet" for `null`; saving sends the slider value and shows the new reading; `ApiError` and generic save errors shown with the form left open |
 
 ```bash
 cd frontend
-npm test                  # run all 64 tests once (vitest run)
+npm test                  # run all 78 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
-**Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file, as both existing component tests do. Components that fetch on mount (e.g. `MoistureWidget`, `WeatherWidget`, `DashboardPage`) have no tests yet and no established pattern for mocking the mount fetch — decide on one approach before testing the first such component rather than improvising per file.
+**Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; in component tests that use user-event, fake only the clock with `vi.useFakeTimers({ toFake: ['Date'] })` so user-event's own timers keep running. Build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file (see `LoginPage.test.tsx`). For datetime-local and range inputs, set the value with `fireEvent.change` rather than typing. **Components that fetch on mount** use the same `vi.mock()` of the API module, reset with `vi.resetAllMocks()` in `beforeEach`; each test sets the mount call's result (`mockResolvedValue`/`mockRejectedValue`), asserts the loading state synchronously right after `render`, then `await`s a `findBy*` query for the loaded state before interacting, so no state update lands outside `act()` (see `MoistureWidget.test.tsx`).
 
 ---
 
@@ -1106,7 +1119,7 @@ pytest          # all 675 tests; no .env required
 
 ```bash
 cd frontend
-npm test            # all 64 tests once
+npm test            # all 78 tests once
 npm run test:watch  # re-run on change
 npm run lint        # ESLint (0 errors)
 ```
@@ -1428,11 +1441,17 @@ python backup_db.py
 
 **No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
 
-**Partial frontend test coverage.** Vitest + React Testing Library are configured and 64 tests pass across 6 files (`src/lib/geometry.test.ts`, `src/lib/dates.test.ts`, `src/lib/moisture.test.ts`, `src/hooks/useAsync.test.ts`, `LoginPage.test.tsx`, `RegisterPage.test.tsx`). Everything else is untested: the `src/api/` layer has no tests, and no component that fetches on mount or uses the interact.js canvases (`DashboardPage`, `WeatherWidget`, `MoistureWidget`, `RainfallLogForm`, `BedCard`, `GardenMapPage`, `GardenPage`, `SettingsPage`, `FertilizerLogPanel`) is covered.
+**Partial frontend test coverage.** 78 Vitest tests pass across 8 files. Covered: the `geometry`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync` hook, and the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components. Not covered: `App.tsx`, `DashboardPage`, `WeatherWidget`, `SettingsPage`, `GardenPage`, `GardenMapPage`, `BedCard`, `FertilizerLogPanel`, and the `src/api/` layer.
 
-**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~880, and between them they hold most of the app's `useState` and all of its `useRef` calls. Several of those refs exist purely to mirror state or props (and in one case a function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. `useMemo` is not used anywhere, and `useCallback` only in `useAsync` (to keep `refetch` stable). Navigation is in-memory `useState` in `App.tsx` with no URL routing, so a page reload always returns to the Dashboard and no view is linkable. Data fetching is mostly hand-rolled per component with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. Only `WeatherWidget` uses the shared `useAsync` hook so far. `SettingsPage` was deliberately left as is: it copies the loaded settings into editable form state and shares one message slot between load and save errors, which doesn't map onto `useAsync` without workarounds.
+**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~870, and between them they hold 45 of the frontend's 110 `useState` calls and all 31 of its `useRef` calls. Several of those refs exist purely to mirror state (and in `BedCard` one function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. The drag-to-move and four-corner resize wiring (interact.js setup, start/delta/scale refs, bounds and overlap checks) is written separately in each of the two components. Navigation is in-memory `useState` in `App.tsx` with no URL routing, so a page reload always returns to the Dashboard and no view is linkable. Data fetching is hand-rolled in every fetching component except `WeatherWidget` (which uses `useAsync`), with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
 
-**Moisture logging does not refresh recommendations.** Logging a moisture reading from the dashboard updates only that bed's badge; it does not re-fetch `/dashboard`, so recommendations remain stale until the next page load. The rainfall form on the same card does refresh.
+**SettingsPage is not on `useAsync`.** It copies the loaded settings into editable form state and shares one message slot between load and save errors, which doesn't map onto the hook without workarounds. Splitting it into a loader (using `useAsync`) and a form component seeded from the loaded data would fit.
+
+**MoistureWidget's initial load is not cancelled.** On the Garden page, `MoistureWidget` fetches the latest reading on mount with no cancellation, so if that request is slow and the user saves a new reading first, the older result arrives afterwards and overwrites the reading just saved.
+
+**MoistureWidget hides load failures.** If fetching the latest reading fails, the widget shows "No readings yet", exactly as for a bed with no history, with no error message.
+
+**Moisture logging does not refresh recommendations.** Logging a moisture reading from the dashboard (the inline `MoistureCell` on each bed card) updates only that bed's badge; it does not re-fetch `/dashboard`, so recommendations remain stale until the next page load. The rainfall form on the same card does refresh.
 
 **Sensor support is manual only.** The `MoistureSensor` ABC is in place but only `ManualSensor` is implemented. Integrating a hardware sensor (e.g. Xiaomi Mi Flora BLE) requires implementing the ABC and calling `set_sensor()` at startup.
 
@@ -1440,7 +1459,7 @@ python backup_db.py
 
 ### Potential future work
 
-- **Frontend refactor** — introduce URL routing, split `GardenMapPage.tsx` and `BedCard.tsx`, move the remaining fetch-on-mount components onto `useAsync`, extract a shared hook for drag/resize, remove the stale-closure ref workarounds, and extend Vitest coverage to the API layer and fetch-on-mount components
+- **Frontend refactor (remaining)** — introduce URL routing; split `GardenMapPage.tsx` and `BedCard.tsx`; extract a shared drag/resize hook and remove the stale-closure ref workarounds; move the edit-box state (x/y/width/height/shape) into a reducer; move the remaining fetch-on-mount components onto `useAsync`; extend Vitest coverage to the untested components and the API layer
 - **UI redesign**
 - **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
 - Sensor hardware integration (BLE polling loop, background task)
