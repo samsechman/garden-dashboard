@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { getWeather, type WeatherData, type ForecastDay } from '../api/weather'
+import { getWeather, type ForecastDay } from '../api/weather'
+import { useAsync } from '../hooks/useAsync'
 
 const OWM_ICON = (icon: string) =>
   `https://openweathermap.org/img/wn/${icon}@2x.png`
@@ -53,23 +53,14 @@ function ForecastCard({ day, thresholdF, heatThresholdF }: { day: ForecastDay; t
 }
 
 export default function WeatherWidget() {
-  const [weather, setWeather] = useState<WeatherData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    getWeather()
-      .then(setWeather)
-      .catch(() => setError('Could not load weather.'))
-      .finally(() => setLoading(false))
-  }, [])
+  const { data: weather, loading, error } = useAsync(getWeather, [])
 
   if (loading) {
     return <div className="weather-widget weather-loading">Loading weather…</div>
   }
 
-  if (error) {
-    return <div className="weather-widget weather-error">{error}</div>
+  if (error !== null) {
+    return <div className="weather-widget weather-error">Could not load weather.</div>
   }
 
   if (!weather) return null
