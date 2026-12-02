@@ -127,27 +127,19 @@ export default function GardenMapPage({ onLogout, onNavigate }: Props) {
   const resizeScaleRef = useRef({ scaleX: 1, scaleY: 1 })
 
   useEffect(() => {
-    loadAll()
+    Promise.all([listBeds(), listContainers(), listPlants()])
+      .then(([allBeds, allContainers, allPlants]) => {
+        setBeds(allBeds)
+        setContainers(allContainers)
+        setPlants(allPlants)
+      })
+      .catch(() => {
+        setError('Failed to load garden map data. Please refresh the page.')
+      })
+      .finally(() => {
+        setLoading(false)
+      })
   }, [])
-
-  async function loadAll() {
-    setLoading(true)
-    setError(null)
-    try {
-      const [allBeds, allContainers, allPlants] = await Promise.all([
-        listBeds(),
-        listContainers(),
-        listPlants(),
-      ])
-      setBeds(allBeds)
-      setContainers(allContainers)
-      setPlants(allPlants)
-    } catch {
-      setError('Failed to load garden map data. Please refresh the page.')
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const contentMaxX = Math.max(
     0,
@@ -951,7 +943,6 @@ export default function GardenMapPage({ onLogout, onNavigate }: Props) {
                   <label className="field">
                     <span>Name</span>
                     <input
-                      // eslint-disable-next-line jsx-a11y/no-autofocus
                       autoFocus
                       type="text"
                       value={bedName}
@@ -1008,7 +999,6 @@ export default function GardenMapPage({ onLogout, onNavigate }: Props) {
                   <label className="field">
                     <span>Name</span>
                     <input
-                      // eslint-disable-next-line jsx-a11y/no-autofocus
                       autoFocus
                       type="text"
                       value={containerName}

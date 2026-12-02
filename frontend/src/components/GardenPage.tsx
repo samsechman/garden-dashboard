@@ -29,28 +29,25 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
   const [creating, setCreating] = useState(false)
 
   useEffect(() => {
-    loadAll()
-  }, [])
-
-  async function loadAll() {
-    setLoading(true)
-    setError(null)
-    try {
-      const [allBeds, allPlants] = await Promise.all([listBeds(), listPlants()])
-      const withPlacements = await Promise.all(
-        allBeds.map(async bed => ({
-          ...bed,
-          placements: await listPlacements(bed.id),
-        })),
+    Promise.all([listBeds(), listPlants()])
+      .then(([allBeds, allPlants]) =>
+        Promise.all(
+          allBeds.map(async bed => ({
+            ...bed,
+            placements: await listPlacements(bed.id),
+          })),
+        ).then(withPlacements => {
+          setBeds(withPlacements)
+          setPlants(allPlants)
+        }),
       )
-      setBeds(withPlacements)
-      setPlants(allPlants)
-    } catch {
-      setError('Failed to load garden data. Please refresh the page.')
-    } finally {
-      setLoading(false)
-    }
-  }
+      .catch(() => {
+        setError('Failed to load garden data. Please refresh the page.')
+      })
+      .finally(() => {
+        setLoading(false)
+      })
+  }, [])
 
   function isValidPositiveNumber(value: string): boolean {
     const n = Number(value)
@@ -157,7 +154,6 @@ export default function GardenPage({ onLogout, onNavigate }: Props) {
               <label className="field">
                 <span>Bed name</span>
                 <input
-                  // eslint-disable-next-line jsx-a11y/no-autofocus
                   autoFocus
                   type="text"
                   value={newBedName}

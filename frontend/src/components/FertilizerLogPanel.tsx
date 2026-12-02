@@ -191,7 +191,6 @@ export default function FertilizerLogPanel({ bedId, placement, plant }: Props) {
                         maxLength={200}
                         required
                         disabled={saving}
-                        // eslint-disable-next-line jsx-a11y/no-autofocus
                         autoFocus
                       />
                     </label>

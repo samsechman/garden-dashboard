@@ -36,6 +36,7 @@ export interface Plant {
   zone_min: string
   zone_max: string
   frost_sensitive: boolean
+  heat_sensitive: boolean
   notes: string
 }
 
