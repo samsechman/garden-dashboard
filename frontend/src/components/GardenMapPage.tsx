@@ -15,10 +15,10 @@ import {
   HANDLE_CURSORS,
   HANDLE_SIZE,
   RESIZE_MIN_SIZE,
-  resizeFromPointerDelta,
   svgScale,
   handleAnchor,
 } from '../lib/resize'
+import { useResizeGesture } from '../hooks/useResizeGesture'
 
 interface Props {
   onLogout: () => void
@@ -107,24 +107,6 @@ export default function GardenMapPage({ onLogout }: Props) {
   const dragStartRef = useRef<{ x: number; y: number } | null>(null)
   const dragDeltaRef = useRef({ dx: 0, dy: 0 })
   const dragScaleRef = useRef({ scaleX: 1, scaleY: 1 })
-
-  // Drag-to-resize: one ref set shared across all four corner handles (only one
-  // resize gesture can be active at a time)
-  const handleNodeRefs = {
-    tl: useRef<SVGRectElement | null>(null),
-    tr: useRef<SVGRectElement | null>(null),
-    bl: useRef<SVGRectElement | null>(null),
-    br: useRef<SVGRectElement | null>(null),
-  }
-  const resizeStartRef = useRef<{
-    corner: ResizeCorner
-    x: number
-    y: number
-    width: number
-    height: number
-  } | null>(null)
-  const resizeDeltaRef = useRef({ dx: 0, dy: 0 })
-  const resizeScaleRef = useRef({ scaleX: 1, scaleY: 1 })
 
   useEffect(() => {
     Promise.all([listBeds(), listContainers(), listPlants()])
@@ -317,53 +299,24 @@ export default function GardenMapPage({ onLogout }: Props) {
 
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
-  useEffect(() => {
-    if (!selected) return
-    const sel = selected
-    const corners: ResizeCorner[] = ['tl', 'tr', 'bl', 'br']
-    const interactables = corners.map(corner => {
-      const node = handleNodeRefs[corner].current
-      if (!node) return null
-      return interact(node).draggable({
-        listeners: {
-          start() {
-            resizeStartRef.current = {
-              corner,
-              x: latestEditRef.current.x,
-              y: latestEditRef.current.y,
-              width: latestEditRef.current.width,
-              height: latestEditRef.current.height,
-            }
-            resizeDeltaRef.current = { dx: 0, dy: 0 }
-            resizeScaleRef.current = computeScale()
-          },
-          move(event: { dx: number; dy: number }) {
-            const start = resizeStartRef.current
-            if (!start || start.corner !== corner) return
-            resizeDeltaRef.current.dx += event.dx
-            resizeDeltaRef.current.dy += event.dy
-            const result = resizeFromPointerDelta(
-              corner, start, resizeDeltaRef.current, resizeScaleRef.current, SCALE, RESIZE_MIN_SIZE,
-            )
-            const conflict = findMapConflict(
-              result.x, result.y, result.width, result.height, latestEditRef.current.shape,
-              bedsRef.current, containersRef.current, sel,
-            )
-            if (conflict) return
-            setEditX(String(result.x))
-            setEditY(String(result.y))
-            setEditW(String(result.width))
-            setEditH(String(result.height))
-          },
-        },
-      })
-    })
-
-    return () => {
-      interactables.forEach(i => i?.unset())
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.type, selected?.id])
+  const { handleRefs } = useResizeGesture({
+    activeKey: selected ? `${selected.type}:${selected.id}` : null,
+    pxPerInch: SCALE,
+    minSize: RESIZE_MIN_SIZE,
+    getScale: computeScale,
+    getStartBox: () => ({ x: editXNum, y: editYNum, width: editWNum, height: editHNum }),
+    isAllowed: box =>
+      !findMapConflict(
+        box.x, box.y, box.width, box.height, selected?.type === 'bed' ? 'rectangle' : editShape,
+        beds, containers, selected,
+      ),
+    onResize: box => {
+      setEditX(String(box.x))
+      setEditY(String(box.y))
+      setEditW(String(box.width))
+      setEditH(String(box.height))
+    },
+  })
 
   async function handleSaveEdit() {
     if (!selected || !canSaveEdit) return
@@ -711,7 +664,7 @@ export default function GardenMapPage({ onLogout }: Props) {
                 return (
                   <rect
                     key={corner}
-                    ref={handleNodeRefs[corner]}
+                    ref={handleRefs[corner]}
                     x={hx - HANDLE_SIZE / 2}
                     y={hy - HANDLE_SIZE / 2}
                     width={HANDLE_SIZE}

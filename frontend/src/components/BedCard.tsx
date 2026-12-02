@@ -16,10 +16,10 @@ import {
   HANDLE_CURSORS,
   HANDLE_SIZE,
   RESIZE_MIN_SIZE,
-  resizeFromPointerDelta,
   svgScale,
   handleAnchor,
 } from '../lib/resize'
+import { useResizeGesture } from '../hooks/useResizeGesture'
 import { todayISO } from '../lib/dates'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
@@ -76,24 +76,6 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const justDraggedRef = useRef(false)
   // Live position while a drag is in flight (and while the drop is being saved)
   const [liveDrag, setLiveDrag] = useState<{ id: number; x: number; y: number; valid: boolean } | null>(null)
-
-  // Drag-to-resize: one ref set shared across all four corner handles (only one
-  // resize gesture can be active at a time)
-  const handleNodeRefs = {
-    tl: useRef<SVGRectElement | null>(null),
-    tr: useRef<SVGRectElement | null>(null),
-    bl: useRef<SVGRectElement | null>(null),
-    br: useRef<SVGRectElement | null>(null),
-  }
-  const resizeStartRef = useRef<{
-    corner: ResizeCorner
-    x: number
-    y: number
-    width: number
-    height: number
-  } | null>(null)
-  const resizeDeltaRef = useRef({ dx: 0, dy: 0 })
-  const resizeScaleRef = useRef({ scaleX: 1, scaleY: 1 })
 
   const selected = selectedId != null ? placements.find(p => p.id === selectedId) : undefined
 
@@ -308,59 +290,33 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
 
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
-  useEffect(() => {
-    if (selectedId == null) return
-    const corners: ResizeCorner[] = ['tl', 'tr', 'bl', 'br']
-    const interactables = corners.map(corner => {
-      const node = handleNodeRefs[corner].current
-      if (!node) return null
-      return interact(node).draggable({
-        listeners: {
-          start() {
-            resizeStartRef.current = {
-              corner,
-              x: latestEditRef.current.x,
-              y: latestEditRef.current.y,
-              width: latestEditRef.current.width,
-              height: latestEditRef.current.height,
-            }
-            resizeDeltaRef.current = { dx: 0, dy: 0 }
-            resizeScaleRef.current = computeScale()
-          },
-          move(event: { dx: number; dy: number }) {
-            const start = resizeStartRef.current
-            if (!start || start.corner !== corner) return
-            resizeDeltaRef.current.dx += event.dx
-            resizeDeltaRef.current.dy += event.dy
-            const result = resizeFromPointerDelta(
-              corner, start, resizeDeltaRef.current, resizeScaleRef.current, SCALE, RESIZE_MIN_SIZE,
-            )
-            if (!fitsWithinBounds(result.x, result.y, result.width, result.height, bed.width_inches, bed.height_inches)) {
-              return
-            }
-            const overlaps = placementsRef.current.some(
-              p =>
-                p.id !== selectedId &&
-                shapesOverlap(
-                  result.x, result.y, result.width, result.height, latestEditRef.current.shape,
-                  p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
-                ),
-            )
-            if (overlaps) return
-            setEditX(String(result.x))
-            setEditY(String(result.y))
-            setEditW(String(result.width))
-            setEditH(String(result.height))
-          },
-        },
-      })
-    })
-
-    return () => {
-      interactables.forEach(i => i?.unset())
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId])
+  const { handleRefs } = useResizeGesture({
+    activeKey: selectedId,
+    pxPerInch: SCALE,
+    minSize: RESIZE_MIN_SIZE,
+    getScale: computeScale,
+    getStartBox: () => ({ x: editXNum, y: editYNum, width: editWNum, height: editHNum }),
+    isAllowed: box => {
+      if (!fitsWithinBounds(box.x, box.y, box.width, box.height, bed.width_inches, bed.height_inches)) {
+        return false
+      }
+      const overlaps = placements.some(
+        p =>
+          p.id !== selectedId &&
+          shapesOverlap(
+            box.x, box.y, box.width, box.height, editShape,
+            p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
+          ),
+      )
+      return !overlaps
+    },
+    onResize: box => {
+      setEditX(String(box.x))
+      setEditY(String(box.y))
+      setEditW(String(box.width))
+      setEditH(String(box.height))
+    },
+  })
 
   async function handleSaveEdit() {
     if (selectedId == null || !canSaveEdit) return
@@ -650,7 +606,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
               return (
                 <rect
                   key={corner}
-                  ref={handleNodeRefs[corner]}
+                  ref={handleRefs[corner]}
                   x={hx - HANDLE_SIZE / 2}
                   y={hy - HANDLE_SIZE / 2}
                   width={HANDLE_SIZE}
