@@ -10,7 +10,15 @@ import {
   type Container,
 } from '../api/containers'
 import { ApiError } from '../api/client'
-import { shapesOverlap, resizeCorner, type Shape, type ResizeCorner } from '../lib/geometry'
+import { shapesOverlap, type Shape, type ResizeCorner } from '../lib/geometry'
+import {
+  HANDLE_CURSORS,
+  HANDLE_SIZE,
+  RESIZE_MIN_SIZE,
+  resizeFromPointerDelta,
+  svgScale,
+  handleAnchor,
+} from '../lib/resize'
 
 interface Props {
   onLogout: () => void
@@ -19,18 +27,9 @@ interface Props {
 const SCALE = 2 // pixels per inch
 const MIN_CANVAS_INCHES = 240 // 20 feet
 const MARGIN_INCHES = 24
-const HANDLE_SIZE = 8 // px
-const RESIZE_MIN_SIZE = 1 // inches
 
 const BED_COLOR = '#a1887f'
 const CONTAINER_COLOR = '#d98c56'
-
-const HANDLE_CURSORS: Record<ResizeCorner, string> = {
-  tl: 'nwse-resize',
-  tr: 'nesw-resize',
-  bl: 'nesw-resize',
-  br: 'nwse-resize',
-}
 
 type Selection = { type: 'bed' | 'container'; id: number }
 
@@ -268,7 +267,7 @@ export default function GardenMapPage({ onLogout }: Props) {
     const svg = svgRef.current
     if (!svg) return { scaleX: 1, scaleY: 1 }
     const rect = svg.getBoundingClientRect()
-    return { scaleX: svgWidth / rect.width, scaleY: svgHeight / rect.height }
+    return svgScale(svgWidth, svgHeight, rect)
   }
 
   // Drag-to-move the selected bed or container. Only stages values into
@@ -343,11 +342,8 @@ export default function GardenMapPage({ onLogout }: Props) {
             if (!start || start.corner !== corner) return
             resizeDeltaRef.current.dx += event.dx
             resizeDeltaRef.current.dy += event.dy
-            const { scaleX, scaleY } = resizeScaleRef.current
-            const dxInches = (resizeDeltaRef.current.dx * scaleX) / SCALE
-            const dyInches = (resizeDeltaRef.current.dy * scaleY) / SCALE
-            const result = resizeCorner(
-              corner, start.x, start.y, start.width, start.height, dxInches, dyInches, RESIZE_MIN_SIZE,
+            const result = resizeFromPointerDelta(
+              corner, start, resizeDeltaRef.current, resizeScaleRef.current, SCALE, RESIZE_MIN_SIZE,
             )
             const conflict = findMapConflict(
               result.x, result.y, result.width, result.height, latestEditRef.current.shape,
@@ -709,8 +705,9 @@ export default function GardenMapPage({ onLogout }: Props) {
             {selected &&
               editDimsValid &&
               (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
-                const hx = (corner === 'tl' || corner === 'bl' ? editXNum : editXNum + editWNum) * SCALE
-                const hy = (corner === 'tl' || corner === 'tr' ? editYNum : editYNum + editHNum) * SCALE
+                const { x: hx, y: hy } = handleAnchor(
+                  corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, SCALE,
+                )
                 return (
                   <rect
                     key={corner}

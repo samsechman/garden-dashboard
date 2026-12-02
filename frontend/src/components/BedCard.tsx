@@ -11,7 +11,15 @@ import {
   type Plant,
 } from '../api/garden'
 import { ApiError } from '../api/client'
-import { fitsWithinBounds, shapesOverlap, resizeCorner, type Shape, type ResizeCorner } from '../lib/geometry'
+import { fitsWithinBounds, shapesOverlap, type Shape, type ResizeCorner } from '../lib/geometry'
+import {
+  HANDLE_CURSORS,
+  HANDLE_SIZE,
+  RESIZE_MIN_SIZE,
+  resizeFromPointerDelta,
+  svgScale,
+  handleAnchor,
+} from '../lib/resize'
 import { todayISO } from '../lib/dates'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
@@ -24,15 +32,6 @@ interface Props {
 }
 
 const SCALE = 4 // pixels per inch
-const HANDLE_SIZE = 8 // px
-const RESIZE_MIN_SIZE = 1 // inches
-
-const HANDLE_CURSORS: Record<ResizeCorner, string> = {
-  tl: 'nwse-resize',
-  tr: 'nesw-resize',
-  bl: 'nesw-resize',
-  br: 'nwse-resize',
-}
 
 const PALETTE = [
   '#4CAF50', '#2196F3', '#FF9800', '#9C27B0',
@@ -197,7 +196,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     const svg = svgRef.current
     if (!svg) return { scaleX: 1, scaleY: 1 }
     const rect = svg.getBoundingClientRect()
-    return { scaleX: svgWidth / rect.width, scaleY: svgHeight / rect.height }
+    return svgScale(svgWidth, svgHeight, rect)
   }
 
   // Drag-and-drop move for every plant. The shape follows the cursor live (red
@@ -333,11 +332,8 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
             if (!start || start.corner !== corner) return
             resizeDeltaRef.current.dx += event.dx
             resizeDeltaRef.current.dy += event.dy
-            const { scaleX, scaleY } = resizeScaleRef.current
-            const dxInches = (resizeDeltaRef.current.dx * scaleX) / SCALE
-            const dyInches = (resizeDeltaRef.current.dy * scaleY) / SCALE
-            const result = resizeCorner(
-              corner, start.x, start.y, start.width, start.height, dxInches, dyInches, RESIZE_MIN_SIZE,
+            const result = resizeFromPointerDelta(
+              corner, start, resizeDeltaRef.current, resizeScaleRef.current, SCALE, RESIZE_MIN_SIZE,
             )
             if (!fitsWithinBounds(result.x, result.y, result.width, result.height, bed.width_inches, bed.height_inches)) {
               return
@@ -648,8 +644,9 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
           {selected &&
             editDimsValid &&
             (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
-              const hx = (corner === 'tl' || corner === 'bl' ? editXNum : editXNum + editWNum) * SCALE
-              const hy = (corner === 'tl' || corner === 'tr' ? editYNum : editYNum + editHNum) * SCALE
+              const { x: hx, y: hy } = handleAnchor(
+                corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, SCALE,
+              )
               return (
                 <rect
                   key={corner}
