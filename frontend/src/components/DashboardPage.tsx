@@ -55,6 +55,7 @@ const REC_KIND_ICONS: Record<string, string> = {
   water: '💧',
   no_water_rain: '🌧',
   cover_frost: '❄️',
+  heat_stress: '🔥',
   fertilize: '🌱',
   zone_warning: '⚠️',
 }

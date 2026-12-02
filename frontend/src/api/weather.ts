@@ -15,6 +15,9 @@ export interface ForecastDay {
   description: string
   icon: string
   frost_risk: boolean
+  heat_risk: boolean
+  precip_mm: number
+  pop: number
 }
 
 export interface WeatherData {
@@ -25,6 +28,8 @@ export interface WeatherData {
   forecast: ForecastDay[]
   frost_alert: boolean
   frost_threshold_f: number
+  heat_alert: boolean
+  heat_threshold_f: number
   cached_at: string | null
 }
 

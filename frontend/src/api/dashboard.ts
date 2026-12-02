@@ -16,7 +16,7 @@ export interface BedSummary {
   moisture: MoistureSummary | null
 }
 
-export type RecKind = 'water' | 'no_water_rain' | 'cover_frost' | 'fertilize' | 'zone_warning'
+export type RecKind = 'water' | 'no_water_rain' | 'cover_frost' | 'heat_stress' | 'fertilize' | 'zone_warning'
 export type RecPriority = 'high' | 'medium' | 'low'
 
 export interface Recommendation {

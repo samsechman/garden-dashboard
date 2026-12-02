@@ -13,9 +13,10 @@ function fmtTemp(f: number): string {
   return `${Math.round(f)}°F`
 }
 
-function ForecastCard({ day, thresholdF }: { day: ForecastDay; thresholdF: number }) {
+function ForecastCard({ day, thresholdF, heatThresholdF }: { day: ForecastDay; thresholdF: number; heatThresholdF: number }) {
+  const showPrecip = day.precip_mm > 0 || day.pop >= 0.2
   return (
-    <div className={`forecast-card${day.frost_risk ? ' forecast-card-frost' : ''}`}>
+    <div className={`forecast-card${day.frost_risk ? ' forecast-card-frost' : ''}${day.heat_risk ? ' forecast-card-heat' : ''}`}>
       <span className="forecast-date">{fmtDate(day.date)}</span>
       <img
         className="forecast-icon"
@@ -32,9 +33,19 @@ function ForecastCard({ day, thresholdF }: { day: ForecastDay; thresholdF: numbe
           {fmtTemp(day.min_f)}
         </span>
       </span>
+      {showPrecip && (
+        <span className="forecast-precip">
+          {(day.precip_mm / 25.4).toFixed(2)}" · {Math.round(day.pop * 100)}%
+        </span>
+      )}
       {day.frost_risk && (
         <span className="forecast-frost-badge" title={`Below ${Math.round(thresholdF)}°F frost threshold`}>
           frost risk
+        </span>
+      )}
+      {day.heat_risk && (
+        <span className="forecast-heat-badge" title={`At or above ${Math.round(heatThresholdF)}°F heat threshold`}>
+          heat risk
         </span>
       )}
     </div>
@@ -82,7 +93,7 @@ export default function WeatherWidget() {
   }
 
   // ── Full display ───────────────────────────────────────────────────────────
-  const { current, forecast, frost_alert, frost_threshold_f, location_name, cached_at } = weather
+  const { current, forecast, frost_alert, frost_threshold_f, heat_alert, heat_threshold_f, location_name, cached_at } = weather
   const cachedLabel = cached_at
     ? `Updated ${new Date(cached_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
     : null
@@ -102,6 +113,14 @@ export default function WeatherWidget() {
           Frost alert — temperatures near or below {Math.round(frost_threshold_f)}°F
           (Zone {/* derive display from threshold */} threshold for your zone).
           Cover tender plants.
+        </div>
+      )}
+
+      {heat_alert && (
+        <div className="weather-heat-alert" role="alert">
+          Heat alert — temperatures near or above {Math.round(heat_threshold_f)}°F
+          (Zone {/* derive display from threshold */} threshold for your zone).
+          Shade or water heat-sensitive plants.
         </div>
       )}
 
@@ -128,7 +147,7 @@ export default function WeatherWidget() {
       {forecast.length > 0 && (
         <div className="weather-forecast">
           {forecast.map(day => (
-            <ForecastCard key={day.date} day={day} thresholdF={frost_threshold_f} />
+            <ForecastCard key={day.date} day={day} thresholdF={frost_threshold_f} heatThresholdF={heat_threshold_f} />
           ))}
         </div>
       )}

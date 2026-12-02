@@ -544,6 +544,17 @@ a:hover { color: var(--green-dark); }
   color: #664d03;
 }
 
+.weather-heat-alert {
+  background: #ffe0cc;
+  border: 1px solid #fb8c00;
+  border-radius: var(--radius);
+  padding: .6rem 1rem;
+  margin-bottom: 1rem;
+  font-size: .9rem;
+  font-weight: 500;
+  color: #7a3b00;
+}
+
 .weather-current {
   display: flex;
   align-items: center;
@@ -590,6 +601,10 @@ a:hover { color: var(--green-dark); }
   background: #e8f4f8;
   border-color: #90caf9;
 }
+.forecast-card-heat {
+  background: #ffe8d6;
+  border-color: #ffab40;
+}
 .forecast-date { font-weight: 600; font-size: .78rem; color: var(--gray-600); }
 .forecast-icon { display: block; }
 .forecast-desc { color: var(--text-muted); font-size: .75rem; }
@@ -597,10 +612,19 @@ a:hover { color: var(--green-dark); }
 .forecast-high { font-weight: 600; color: var(--gray-800); }
 .forecast-sep { color: var(--text-muted); }
 .forecast-low-cold { color: #1565c0; font-weight: 600; }
+.forecast-precip { font-size: .7rem; color: var(--text-muted); }
 .forecast-frost-badge {
   font-size: .7rem;
   background: #bbdefb;
   color: #0d47a1;
+  padding: .1rem .35rem;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.forecast-heat-badge {
+  font-size: .7rem;
+  background: #ffccbc;
+  color: #bf360c;
   padding: .1rem .35rem;
   border-radius: 999px;
   font-weight: 600;

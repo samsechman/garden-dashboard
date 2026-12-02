@@ -79,11 +79,12 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const [nameValue, setNameValue] = useState(bed.name)
   const nameInputRef = useRef<HTMLInputElement>(null)
 
-  // Drag-to-move: gesture-scoped refs (avoid stale closures inside interact.js listeners)
-  const placementNodeRef = useRef<SVGGElement | null>(null)
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null)
-  const dragDeltaRef = useRef({ dx: 0, dy: 0 })
-  const dragScaleRef = useRef({ scaleX: 1, scaleY: 1 })
+  // Drag-and-drop: every plant can be dragged directly (no need to select first).
+  // nodeRefs maps placement id -> its <g> node so interact.js can attach to each.
+  const nodeRefs = useRef(new Map<number, SVGGElement>())
+  const justDraggedRef = useRef(false)
+  // Live position while a drag is in flight (and while the drop is being saved)
+  const [liveDrag, setLiveDrag] = useState<{ id: number; x: number; y: number; valid: boolean } | null>(null)
 
   // Drag-to-resize: one ref set shared across all four corner handles (only one
   // resize gesture can be active at a time)
@@ -120,9 +121,14 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   // instead of a stale closure from whenever the effect last ran.
   const latestEditRef = useRef({ x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape })
   const placementsRef = useRef(placements)
+  const busyRef = useRef(busy)
+  const selectedIdRef = useRef(selectedId)
+  const persistMoveRef = useRef<(id: number, x: number, y: number) => Promise<void>>(async () => {})
   useEffect(() => {
     latestEditRef.current = { x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape }
     placementsRef.current = placements
+    busyRef.current = busy
+    selectedIdRef.current = selectedId
   })
 
   let editError: string | null = null
@@ -202,54 +208,112 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     return { scaleX: svgWidth / rect.width, scaleY: svgHeight / rect.height }
   }
 
-  // Drag-to-move the selected placement. Only stages values into editX/editY —
-  // never calls the API. Out-of-bounds or overlapping moves are hard-blocked:
-  // the shape simply stops following the cursor rather than snapping elsewhere.
+  // Drag-and-drop move for every plant. The shape follows the cursor live (red
+  // outline when the spot is invalid). On drop it saves immediately if the spot is
+  // inside the bed and clear of other plants; otherwise it snaps back.
+  async function persistMove(id: number, x: number, y: number) {
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await updatePlacement(bed.id, id, { x_inches: x, y_inches: y })
+      setPlacements(ps => ps.map(p => (p.id === id ? updated : p)))
+      if (selectedIdRef.current === id) {
+        setEditX(String(updated.x_inches))
+        setEditY(String(updated.y_inches))
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to move plant.')
+    } finally {
+      setLiveDrag(null)
+      setBusy(false)
+    }
+  }
+
   useEffect(() => {
-    if (selectedId == null) return
-    const node = placementNodeRef.current
-    if (!node) return
+    persistMoveRef.current = persistMove
+  })
 
-    const interactable = interact(node).draggable({
-      listeners: {
-        start() {
-          dragStartRef.current = { x: latestEditRef.current.x, y: latestEditRef.current.y }
-          dragDeltaRef.current = { dx: 0, dy: 0 }
-          dragScaleRef.current = computeScale()
+  const placementIdsKey = placements.map(p => p.id).join(',')
+  useEffect(() => {
+    const interactables = placementsRef.current.map(p => {
+      const id = p.id
+      const node = nodeRefs.current.get(id)
+      if (!node) return null
+      let active = false
+      let start = { x: 0, y: 0, width: 0, height: 0, shape: 'rectangle' as Shape }
+      let delta = { dx: 0, dy: 0 }
+      let scale = { scaleX: 1, scaleY: 1 }
+      let last: { x: number; y: number; valid: boolean } | null = null
+      return interact(node).draggable({
+        listeners: {
+          start() {
+            active = !busyRef.current
+            if (!active) return
+            const cur = placementsRef.current.find(pl => pl.id === id)
+            if (!cur) {
+              active = false
+              return
+            }
+            const edit = latestEditRef.current
+            const useEdit =
+              selectedIdRef.current === id && Number.isFinite(edit.x) && Number.isFinite(edit.y) && edit.width > 0 && edit.height > 0
+            start = useEdit
+              ? { x: edit.x, y: edit.y, width: edit.width, height: edit.height, shape: edit.shape }
+              : { x: cur.x_inches, y: cur.y_inches, width: cur.width_inches, height: cur.height_inches, shape: cur.shape }
+            delta = { dx: 0, dy: 0 }
+            scale = computeScale()
+            last = null
+          },
+          move(event: { dx: number; dy: number }) {
+            if (!active) return
+            delta.dx += event.dx
+            delta.dy += event.dy
+            const x = Math.round(((start.x + (delta.dx * scale.scaleX) / SCALE) * 100)) / 100
+            const y = Math.round(((start.y + (delta.dy * scale.scaleY) / SCALE) * 100)) / 100
+            const valid =
+              fitsWithinBounds(x, y, start.width, start.height, bed.width_inches, bed.height_inches) &&
+              !placementsRef.current.some(
+                other =>
+                  other.id !== id &&
+                  shapesOverlap(
+                    x, y, start.width, start.height, start.shape,
+                    other.x_inches, other.y_inches, other.width_inches, other.height_inches, other.shape,
+                  ),
+              )
+            last = { x, y, valid }
+            setLiveDrag({ id, x, y, valid })
+          },
+          end() {
+            if (!active) return
+            active = false
+            const moved = Math.hypot(delta.dx, delta.dy) > 3
+            if (moved) {
+              // Swallow the click the browser fires right after a drag
+              justDraggedRef.current = true
+              setTimeout(() => {
+                justDraggedRef.current = false
+              }, 100)
+            }
+            if (!moved || !last) {
+              setLiveDrag(null)
+              return
+            }
+            if (!last.valid) {
+              setLiveDrag(null)
+              setError("Can't drop there — it would overlap another plant or leave the bed.")
+              return
+            }
+            void persistMoveRef.current(id, last.x, last.y)
+          },
         },
-        move(event: { dx: number; dy: number }) {
-          const start = dragStartRef.current
-          if (!start) return
-          dragDeltaRef.current.dx += event.dx
-          dragDeltaRef.current.dy += event.dy
-          const { scaleX, scaleY } = dragScaleRef.current
-          const dxInches = (dragDeltaRef.current.dx * scaleX) / SCALE
-          const dyInches = (dragDeltaRef.current.dy * scaleY) / SCALE
-          const candidateX = start.x + dxInches
-          const candidateY = start.y + dyInches
-          const { width, height, shape } = latestEditRef.current
-          if (!(width > 0) || !(height > 0)) return
-          if (!fitsWithinBounds(candidateX, candidateY, width, height, bed.width_inches, bed.height_inches)) return
-          const overlaps = placementsRef.current.some(
-            p =>
-              p.id !== selectedId &&
-              shapesOverlap(
-                candidateX, candidateY, width, height, shape,
-                p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
-              ),
-          )
-          if (overlaps) return
-          setEditX(String(candidateX))
-          setEditY(String(candidateY))
-        },
-      },
+      })
     })
-
     return () => {
-      interactable.unset()
+      interactables.forEach(i => i?.unset())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId])
+  }, [placementIdsKey])
+
 
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
@@ -506,8 +570,10 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
             // While selected, render from the live edit state (so drag/resize and
             // the number inputs track in real time); otherwise from server state.
             const useEditValues = isSelected && editDimsValid
-            const xInches = useEditValues ? editXNum : p.x_inches
-            const yInches = useEditValues ? editYNum : p.y_inches
+            const live = liveDrag && liveDrag.id === p.id ? liveDrag : null
+            const invalidDrop = !!live && !live.valid
+            const xInches = live ? live.x : useEditValues ? editXNum : p.x_inches
+            const yInches = live ? live.y : useEditValues ? editYNum : p.y_inches
             const widthInches = useEditValues ? editWNum : p.width_inches
             const heightInches = useEditValues ? editHNum : p.height_inches
             const shapeToRender = useEditValues ? editShape : p.shape
@@ -521,9 +587,13 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
             return (
               <g
                 key={p.id}
-                ref={isSelected ? placementNodeRef : undefined}
+                ref={el => {
+                  if (el) nodeRefs.current.set(p.id, el)
+                  else nodeRefs.current.delete(p.id)
+                }}
                 onClick={e => {
                   e.stopPropagation()
+                  if (justDraggedRef.current) return
                   handleSelectPlacement(p.id)
                 }}
                 role="button"
@@ -535,16 +605,26 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
                   }
                 }}
                 aria-label={`${p.plant_name}, planted ${p.planted_date}`}
-                style={{ cursor: isSelected ? 'move' : 'pointer', touchAction: isSelected ? 'none' : undefined }}
+                style={{ cursor: busy ? 'default' : live ? 'grabbing' : 'grab', touchAction: 'none' }}
               >
+                {(w < 24 || h < 24) && (
+                  // Invisible larger hit area so tiny plants are easy to grab
+                  <rect
+                    x={cx - Math.max(w, 24) / 2}
+                    y={cy - Math.max(h, 24) / 2}
+                    width={Math.max(w, 24)}
+                    height={Math.max(h, 24)}
+                    fill="transparent"
+                  />
+                )}
                 {shapeToRender === 'circle' ? (
                   <circle
                     cx={cx}
                     cy={cy}
                     r={(w + h) / 4}
                     fill={color}
-                    fillOpacity={isSelected ? 1 : 0.75}
-                    stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                    fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
+                    stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
                     strokeWidth={2}
                   />
                 ) : (
@@ -554,8 +634,8 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
                     width={w}
                     height={h}
                     fill={color}
-                    fillOpacity={isSelected ? 1 : 0.75}
-                    stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                    fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
+                    stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
                     strokeWidth={2}
                   />
                 )}
