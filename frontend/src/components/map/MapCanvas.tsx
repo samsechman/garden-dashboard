@@ -1,0 +1,243 @@
+import type { MouseEvent, RefObject } from 'react'
+import type { Bed } from '../../api/garden'
+import type { Container } from '../../api/containers'
+import type { Shape, ResizeCorner } from '../../lib/geometry'
+import { HANDLE_CURSORS, HANDLE_SIZE, handleAnchor } from '../../lib/resize'
+
+interface Props {
+  svgRef: RefObject<SVGSVGElement | null>
+  svgWidth: number
+  svgHeight: number
+  pxPerInch: number
+  creating: boolean
+  busy: boolean
+  onCanvasClick: (e: MouseEvent<SVGRectElement>) => void
+  beds: Bed[]
+  containers: Container[]
+  selected: { type: 'bed' | 'container'; id: number } | null
+  editXNum: number
+  editYNum: number
+  editWNum: number
+  editHNum: number
+  editShape: Shape
+  editDimsValid: boolean
+  showHandles: boolean
+  /** Attached to the selected shape's <g> (for drag-to-move). */
+  selectedNodeRef: RefObject<SVGGElement | null>
+  handleRefs: Record<ResizeCorner, RefObject<SVGRectElement | null>>
+  onSelectShape: (type: 'bed' | 'container', id: number) => void
+}
+
+const BED_COLOR = '#a1887f'
+const CONTAINER_COLOR = '#d98c56'
+
+/** The whole-garden SVG: background, beds, containers and the selected shape's resize handles. */
+export default function MapCanvas({
+  svgRef,
+  svgWidth,
+  svgHeight,
+  pxPerInch,
+  creating,
+  busy,
+  onCanvasClick,
+  beds,
+  containers,
+  selected,
+  editXNum,
+  editYNum,
+  editWNum,
+  editHNum,
+  editShape,
+  editDimsValid,
+  showHandles,
+  selectedNodeRef,
+  handleRefs,
+  onSelectShape,
+}: Props) {
+  return (
+    <svg
+      ref={svgRef}
+      width={svgWidth}
+      height={svgHeight}
+      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+      className="bed-canvas"
+      role="img"
+      aria-label="Whole garden map"
+    >
+      <rect
+        x={0}
+        y={0}
+        width={svgWidth}
+        height={svgHeight}
+        fill="var(--gray-50)"
+        onClick={onCanvasClick}
+        style={{ cursor: creating || busy ? 'default' : 'crosshair' }}
+      />
+      {beds.map(bed => {
+        const isSelected = selected?.type === 'bed' && selected.id === bed.id
+        // While selected, render from the live edit state (so drag/resize and
+        // the number inputs track in real time); otherwise from server state.
+        const useEditValues = isSelected && editDimsValid
+        const xInches = useEditValues ? editXNum : bed.x_inches
+        const yInches = useEditValues ? editYNum : bed.y_inches
+        const widthInches = useEditValues ? editWNum : bed.width_inches
+        const heightInches = useEditValues ? editHNum : bed.height_inches
+        const x = xInches * pxPerInch
+        const y = yInches * pxPerInch
+        const w = widthInches * pxPerInch
+        const h = heightInches * pxPerInch
+        return (
+          <g
+            key={`bed-${bed.id}`}
+            ref={isSelected ? selectedNodeRef : undefined}
+            onClick={e => {
+              e.stopPropagation()
+              onSelectShape('bed', bed.id)
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.stopPropagation()
+                onSelectShape('bed', bed.id)
+              }
+            }}
+            aria-label={`Bed ${bed.name}`}
+            style={{
+              cursor: isSelected ? 'move' : 'pointer',
+              touchAction: isSelected ? 'none' : undefined,
+            }}
+          >
+            <rect
+              x={x}
+              y={y}
+              width={w}
+              height={h}
+              fill={BED_COLOR}
+              fillOpacity={isSelected ? 1 : 0.85}
+              stroke={isSelected ? 'var(--gray-800)' : 'none'}
+              strokeWidth={2}
+            />
+            <text
+              x={x + w / 2}
+              y={y + h / 2}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fontSize={10}
+              fill="#fff"
+              pointerEvents="none"
+            >
+              {bed.name}
+            </text>
+          </g>
+        )
+      })}
+      {containers.map(c => {
+        const isSelected = selected?.type === 'container' && selected.id === c.id
+        const useEditValues = isSelected && editDimsValid
+        const xInches = useEditValues ? editXNum : c.x_inches
+        const yInches = useEditValues ? editYNum : c.y_inches
+        const widthInches = useEditValues ? editWNum : c.width_inches
+        const heightInches = useEditValues ? editHNum : c.height_inches
+        const shapeToRender = useEditValues ? editShape : c.shape
+        const x = xInches * pxPerInch
+        const y = yInches * pxPerInch
+        const w = widthInches * pxPerInch
+        const h = heightInches * pxPerInch
+        const cx = x + w / 2
+        const cy = y + h / 2
+        return (
+          <g
+            key={`container-${c.id}`}
+            ref={isSelected ? selectedNodeRef : undefined}
+            onClick={e => {
+              e.stopPropagation()
+              onSelectShape('container', c.id)
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.stopPropagation()
+                onSelectShape('container', c.id)
+              }
+            }}
+            aria-label={`Container ${c.name}`}
+            style={{
+              cursor: isSelected ? 'move' : 'pointer',
+              touchAction: isSelected ? 'none' : undefined,
+            }}
+          >
+            {shapeToRender === 'circle' ? (
+              <circle
+                cx={cx}
+                cy={cy}
+                r={(w + h) / 4}
+                fill={CONTAINER_COLOR}
+                fillOpacity={isSelected ? 1 : 0.85}
+                stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                strokeWidth={2}
+              />
+            ) : (
+              <rect
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                fill={CONTAINER_COLOR}
+                fillOpacity={isSelected ? 1 : 0.85}
+                stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                strokeWidth={2}
+              />
+            )}
+            <text
+              x={cx}
+              y={c.plant_name ? cy - 6 : cy}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fontSize={10}
+              fill="#fff"
+              pointerEvents="none"
+            >
+              {c.name}
+            </text>
+            {c.plant_name && (
+              <text
+                x={cx}
+                y={cy + 8}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={8}
+                fill="#fff"
+                pointerEvents="none"
+              >
+                {c.plant_name}
+              </text>
+            )}
+          </g>
+        )
+      })}
+      {showHandles &&
+        (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
+          const { x: hx, y: hy } = handleAnchor(
+            corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, pxPerInch,
+          )
+          return (
+            <rect
+              key={corner}
+              ref={handleRefs[corner]}
+              x={hx - HANDLE_SIZE / 2}
+              y={hy - HANDLE_SIZE / 2}
+              width={HANDLE_SIZE}
+              height={HANDLE_SIZE}
+              fill="#fff"
+              stroke="var(--gray-800)"
+              strokeWidth={1.5}
+              style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
+              onClick={e => e.stopPropagation()}
+            />
+          )
+        })}
+    </svg>
+  )
+}

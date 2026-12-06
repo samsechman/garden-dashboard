@@ -10,15 +10,15 @@ import {
   type Container,
 } from '../api/containers'
 import { ApiError } from '../api/client'
-import { shapesOverlap, type Shape, type ResizeCorner } from '../lib/geometry'
-import {
-  HANDLE_CURSORS,
-  HANDLE_SIZE,
-  RESIZE_MIN_SIZE,
-  svgScale,
-  handleAnchor,
-} from '../lib/resize'
+import { shapesOverlap, type Shape } from '../lib/geometry'
+import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
+import MapCanvas from './map/MapCanvas'
+import BedEditPanel from './map/BedEditPanel'
+import ContainerEditPanel from './map/ContainerEditPanel'
+import AddFlowPanel from './map/AddFlowPanel'
+import AddBedForm from './map/AddBedForm'
+import AddContainerForm from './map/AddContainerForm'
 
 interface Props {
   onLogout: () => void
@@ -27,9 +27,6 @@ interface Props {
 const SCALE = 2 // pixels per inch
 const MIN_CANVAS_INCHES = 240 // 20 feet
 const MARGIN_INCHES = 24
-
-const BED_COLOR = '#a1887f'
-const CONTAINER_COLOR = '#d98c56'
 
 type Selection = { type: 'bed' | 'container'; id: number }
 
@@ -493,552 +490,132 @@ export default function GardenMapPage({ onLogout }: Props) {
         </div>
 
         <div className="bed-canvas-scroll">
-          <svg
-            ref={svgRef}
-            width={svgWidth}
-            height={svgHeight}
-            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-            className="bed-canvas"
-            role="img"
-            aria-label="Whole garden map"
-          >
-            <rect
-              x={0}
-              y={0}
-              width={svgWidth}
-              height={svgHeight}
-              fill="var(--gray-50)"
-              onClick={handleCanvasClick}
-              style={{ cursor: creating || busy ? 'default' : 'crosshair' }}
-            />
-            {beds.map(bed => {
-              const isSelected = selected?.type === 'bed' && selected.id === bed.id
-              // While selected, render from the live edit state (so drag/resize and
-              // the number inputs track in real time); otherwise from server state.
-              const useEditValues = isSelected && editDimsValid
-              const xInches = useEditValues ? editXNum : bed.x_inches
-              const yInches = useEditValues ? editYNum : bed.y_inches
-              const widthInches = useEditValues ? editWNum : bed.width_inches
-              const heightInches = useEditValues ? editHNum : bed.height_inches
-              const x = xInches * SCALE
-              const y = yInches * SCALE
-              const w = widthInches * SCALE
-              const h = heightInches * SCALE
-              return (
-                <g
-                  key={`bed-${bed.id}`}
-                  ref={isSelected ? selectedNodeRef : undefined}
-                  onClick={e => {
-                    e.stopPropagation()
-                    handleSelectShape('bed', bed.id)
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      e.stopPropagation()
-                      handleSelectShape('bed', bed.id)
-                    }
-                  }}
-                  aria-label={`Bed ${bed.name}`}
-                  style={{
-                    cursor: isSelected ? 'move' : 'pointer',
-                    touchAction: isSelected ? 'none' : undefined,
-                  }}
-                >
-                  <rect
-                    x={x}
-                    y={y}
-                    width={w}
-                    height={h}
-                    fill={BED_COLOR}
-                    fillOpacity={isSelected ? 1 : 0.85}
-                    stroke={isSelected ? 'var(--gray-800)' : 'none'}
-                    strokeWidth={2}
-                  />
-                  <text
-                    x={x + w / 2}
-                    y={y + h / 2}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fontSize={10}
-                    fill="#fff"
-                    pointerEvents="none"
-                  >
-                    {bed.name}
-                  </text>
-                </g>
-              )
-            })}
-            {containers.map(c => {
-              const isSelected = selected?.type === 'container' && selected.id === c.id
-              const useEditValues = isSelected && editDimsValid
-              const xInches = useEditValues ? editXNum : c.x_inches
-              const yInches = useEditValues ? editYNum : c.y_inches
-              const widthInches = useEditValues ? editWNum : c.width_inches
-              const heightInches = useEditValues ? editHNum : c.height_inches
-              const shapeToRender = useEditValues ? editShape : c.shape
-              const x = xInches * SCALE
-              const y = yInches * SCALE
-              const w = widthInches * SCALE
-              const h = heightInches * SCALE
-              const cx = x + w / 2
-              const cy = y + h / 2
-              return (
-                <g
-                  key={`container-${c.id}`}
-                  ref={isSelected ? selectedNodeRef : undefined}
-                  onClick={e => {
-                    e.stopPropagation()
-                    handleSelectShape('container', c.id)
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      e.stopPropagation()
-                      handleSelectShape('container', c.id)
-                    }
-                  }}
-                  aria-label={`Container ${c.name}`}
-                  style={{
-                    cursor: isSelected ? 'move' : 'pointer',
-                    touchAction: isSelected ? 'none' : undefined,
-                  }}
-                >
-                  {shapeToRender === 'circle' ? (
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={(w + h) / 4}
-                      fill={CONTAINER_COLOR}
-                      fillOpacity={isSelected ? 1 : 0.85}
-                      stroke={isSelected ? 'var(--gray-800)' : 'none'}
-                      strokeWidth={2}
-                    />
-                  ) : (
-                    <rect
-                      x={x}
-                      y={y}
-                      width={w}
-                      height={h}
-                      fill={CONTAINER_COLOR}
-                      fillOpacity={isSelected ? 1 : 0.85}
-                      stroke={isSelected ? 'var(--gray-800)' : 'none'}
-                      strokeWidth={2}
-                    />
-                  )}
-                  <text
-                    x={cx}
-                    y={c.plant_name ? cy - 6 : cy}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fontSize={10}
-                    fill="#fff"
-                    pointerEvents="none"
-                  >
-                    {c.name}
-                  </text>
-                  {c.plant_name && (
-                    <text
-                      x={cx}
-                      y={cy + 8}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fontSize={8}
-                      fill="#fff"
-                      pointerEvents="none"
-                    >
-                      {c.plant_name}
-                    </text>
-                  )}
-                </g>
-              )
-            })}
-            {selected &&
-              editDimsValid &&
-              (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
-                const { x: hx, y: hy } = handleAnchor(
-                  corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, SCALE,
-                )
-                return (
-                  <rect
-                    key={corner}
-                    ref={handleRefs[corner]}
-                    x={hx - HANDLE_SIZE / 2}
-                    y={hy - HANDLE_SIZE / 2}
-                    width={HANDLE_SIZE}
-                    height={HANDLE_SIZE}
-                    fill="#fff"
-                    stroke="var(--gray-800)"
-                    strokeWidth={1.5}
-                    style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
-                    onClick={e => e.stopPropagation()}
-                  />
-                )
-              })}
-          </svg>
+          <MapCanvas
+            svgRef={svgRef}
+            svgWidth={svgWidth}
+            svgHeight={svgHeight}
+            pxPerInch={SCALE}
+            creating={creating}
+            busy={busy}
+            onCanvasClick={handleCanvasClick}
+            beds={beds}
+            containers={containers}
+            selected={selected}
+            editXNum={editXNum}
+            editYNum={editYNum}
+            editWNum={editWNum}
+            editHNum={editHNum}
+            editShape={editShape}
+            editDimsValid={editDimsValid}
+            showHandles={!!selected && editDimsValid}
+            selectedNodeRef={selectedNodeRef}
+            handleRefs={handleRefs}
+            onSelectShape={handleSelectShape}
+          />
         </div>
 
         {selectedBed && (
-          <div className="add-plant-panel">
-            <p className="add-plant-panel-title">Edit {selectedBed.name}</p>
-            <div className="add-plant-row">
-              <label className="field">
-                <span>X (inches)</span>
-                <input
-                  type="number"
-                  value={editX}
-                  onChange={e => setEditX(e.target.value)}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Y (inches)</span>
-                <input
-                  type="number"
-                  value={editY}
-                  onChange={e => setEditY(e.target.value)}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Width (inches)</span>
-                <input
-                  type="number"
-                  value={editW}
-                  onChange={e => setEditW(e.target.value)}
-                  min={0.01}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Height (inches)</span>
-                <input
-                  type="number"
-                  value={editH}
-                  onChange={e => setEditH(e.target.value)}
-                  min={0.01}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <button className="btn-primary" onClick={handleSaveEdit} disabled={!canSaveEdit}>
-                {busy ? 'Saving…' : 'Save'}
-              </button>
-              <button
-                className="btn-ghost"
-                onClick={() => setSelected(null)}
-                disabled={busy}
-                style={{ color: 'var(--gray-600)' }}
-              >
-                Cancel
-              </button>
-            </div>
-            {editError && (
-              <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-                {editError}
-              </p>
-            )}
-          </div>
+          <BedEditPanel
+            name={selectedBed.name}
+            editX={editX}
+            editY={editY}
+            editW={editW}
+            editH={editH}
+            busy={busy}
+            canSave={canSaveEdit}
+            editError={editError}
+            onXChange={setEditX}
+            onYChange={setEditY}
+            onWChange={setEditW}
+            onHChange={setEditH}
+            onSave={handleSaveEdit}
+            onCancel={() => setSelected(null)}
+          />
         )}
 
         {selectedContainer && (
-          <div className="add-plant-panel">
-            <p className="add-plant-panel-title">Edit {selectedContainer.name}</p>
-            <div className="add-plant-row">
-              <label className="field">
-                <span>Name</span>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={e => setEditName(e.target.value)}
-                  maxLength={200}
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>X (inches)</span>
-                <input
-                  type="number"
-                  value={editX}
-                  onChange={e => setEditX(e.target.value)}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Y (inches)</span>
-                <input
-                  type="number"
-                  value={editY}
-                  onChange={e => setEditY(e.target.value)}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Width (inches)</span>
-                <input
-                  type="number"
-                  value={editW}
-                  onChange={e => setEditW(e.target.value)}
-                  min={0.01}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Height (inches)</span>
-                <input
-                  type="number"
-                  value={editH}
-                  onChange={e => setEditH(e.target.value)}
-                  min={0.01}
-                  step="any"
-                  disabled={busy}
-                />
-              </label>
-              <label className="field">
-                <span>Shape</span>
-                <select
-                  value={editShape}
-                  onChange={e => setEditShape(e.target.value as Shape)}
-                  disabled={busy}
-                >
-                  <option value="rectangle">Rectangle</option>
-                  <option value="circle">Circle</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Plant</span>
-                <select
-                  value={editPlantId}
-                  onChange={e => {
-                    const v = e.target.value
-                    setEditPlantId(v)
-                    if (!v) setEditPlantedDate('')
-                  }}
-                  disabled={busy}
-                >
-                  <option value="">— none —</option>
-                  {plants.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Planted</span>
-                <input
-                  type="date"
-                  value={editPlantedDate}
-                  onChange={e => setEditPlantedDate(e.target.value)}
-                  disabled={busy || !editPlantId}
-                />
-              </label>
-              <button className="btn-primary" onClick={handleSaveEdit} disabled={!canSaveEdit}>
-                {busy ? 'Saving…' : 'Save'}
-              </button>
-              <button
-                className="btn-ghost"
-                onClick={() => setSelected(null)}
-                disabled={busy}
-                style={{ color: 'var(--gray-600)' }}
-              >
-                Cancel
-              </button>
-              <button className="btn-danger-ghost" onClick={handleDeleteContainer} disabled={busy}>
-                Delete container
-              </button>
-            </div>
-            {editError && (
-              <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-                {editError}
-              </p>
-            )}
-          </div>
+          <ContainerEditPanel
+            title={selectedContainer.name}
+            plants={plants}
+            editName={editName}
+            editX={editX}
+            editY={editY}
+            editW={editW}
+            editH={editH}
+            editShape={editShape}
+            editPlantId={editPlantId}
+            editPlantedDate={editPlantedDate}
+            busy={busy}
+            canSave={canSaveEdit}
+            editError={editError}
+            onNameChange={setEditName}
+            onXChange={setEditX}
+            onYChange={setEditY}
+            onWChange={setEditW}
+            onHChange={setEditH}
+            onShapeChange={setEditShape}
+            onPlantIdChange={v => {
+              setEditPlantId(v)
+              if (!v) setEditPlantedDate('')
+            }}
+            onPlantedDateChange={setEditPlantedDate}
+            onSave={handleSaveEdit}
+            onCancel={() => setSelected(null)}
+            onDelete={handleDeleteContainer}
+          />
         )}
 
         {addClick && (
-          <div className="add-plant-panel">
-            <p className="add-plant-panel-title">
-              At {addClick.x.toFixed(1)}&quot;, {addClick.y.toFixed(1)}&quot;
-            </p>
-
-            {addType === null && (
-              <div className="add-plant-row">
-                <button className="btn-primary" onClick={() => setAddType('bed')}>
-                  Add Bed here
-                </button>
-                <button className="btn-primary" onClick={() => setAddType('container')}>
-                  Add Container here
-                </button>
-                <button
-                  className="btn-ghost"
-                  onClick={resetAddFlow}
-                  style={{ color: 'var(--gray-600)' }}
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-
+          <AddFlowPanel
+            x={addClick.x}
+            y={addClick.y}
+            showChooser={addType === null}
+            onChooseBed={() => setAddType('bed')}
+            onChooseContainer={() => setAddType('container')}
+            onCancel={resetAddFlow}
+          >
             {addType === 'bed' && (
-              <>
-                <div className="add-plant-row">
-                  <label className="field">
-                    <span>Name</span>
-                    <input
-                      autoFocus
-                      type="text"
-                      value={bedName}
-                      onChange={e => setBedName(e.target.value)}
-                      maxLength={200}
-                      disabled={creating}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Width (inches)</span>
-                    <input
-                      type="number"
-                      value={bedWidth}
-                      onChange={e => setBedWidth(e.target.value)}
-                      min={0.01}
-                      step="any"
-                      disabled={creating}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Height (inches)</span>
-                    <input
-                      type="number"
-                      value={bedHeight}
-                      onChange={e => setBedHeight(e.target.value)}
-                      min={0.01}
-                      step="any"
-                      disabled={creating}
-                    />
-                  </label>
-                  <button className="btn-primary" onClick={handleAddBed} disabled={!canAddBed}>
-                    {creating ? 'Adding…' : 'Add Bed'}
-                  </button>
-                  <button
-                    className="btn-ghost"
-                    onClick={resetAddFlow}
-                    disabled={creating}
-                    style={{ color: 'var(--gray-600)' }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-                {bedOverlapError && (
-                  <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-                    {bedOverlapError}
-                  </p>
-                )}
-              </>
+              <AddBedForm
+                name={bedName}
+                width={bedWidth}
+                height={bedHeight}
+                busy={creating}
+                canAdd={canAddBed}
+                overlapError={bedOverlapError}
+                onNameChange={setBedName}
+                onWidthChange={setBedWidth}
+                onHeightChange={setBedHeight}
+                onAdd={handleAddBed}
+                onCancel={resetAddFlow}
+              />
             )}
 
             {addType === 'container' && (
-              <>
-                <div className="add-plant-row">
-                  <label className="field">
-                    <span>Name</span>
-                    <input
-                      autoFocus
-                      type="text"
-                      value={containerName}
-                      onChange={e => setContainerName(e.target.value)}
-                      maxLength={200}
-                      disabled={creating}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Width (inches)</span>
-                    <input
-                      type="number"
-                      value={containerWidth}
-                      onChange={e => setContainerWidth(e.target.value)}
-                      min={0.01}
-                      step="any"
-                      disabled={creating}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Height (inches)</span>
-                    <input
-                      type="number"
-                      value={containerHeight}
-                      onChange={e => setContainerHeight(e.target.value)}
-                      min={0.01}
-                      step="any"
-                      disabled={creating}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Shape</span>
-                    <select
-                      value={containerShape}
-                      onChange={e => setContainerShape(e.target.value as Shape)}
-                      disabled={creating}
-                    >
-                      <option value="rectangle">Rectangle</option>
-                      <option value="circle">Circle</option>
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Plant (optional)</span>
-                    <select
-                      value={containerPlantId}
-                      onChange={e => {
-                        const v = e.target.value
-                        setContainerPlantId(v)
-                        if (!v) setContainerPlantedDate('')
-                      }}
-                      disabled={creating}
-                    >
-                      <option value="">— none —</option>
-                      {plants.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Planted</span>
-                    <input
-                      type="date"
-                      value={containerPlantedDate}
-                      onChange={e => setContainerPlantedDate(e.target.value)}
-                      disabled={creating || !containerPlantId}
-                    />
-                  </label>
-                  <button className="btn-primary" onClick={handleAddContainer} disabled={!canAddContainer}>
-                    {creating ? 'Adding…' : 'Add Container'}
-                  </button>
-                  <button
-                    className="btn-ghost"
-                    onClick={resetAddFlow}
-                    disabled={creating}
-                    style={{ color: 'var(--gray-600)' }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-                {containerOverlapError && (
-                  <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-                    {containerOverlapError}
-                  </p>
-                )}
-              </>
+              <AddContainerForm
+                plants={plants}
+                name={containerName}
+                width={containerWidth}
+                height={containerHeight}
+                shape={containerShape}
+                plantId={containerPlantId}
+                plantedDate={containerPlantedDate}
+                busy={creating}
+                canAdd={canAddContainer}
+                overlapError={containerOverlapError}
+                onNameChange={setContainerName}
+                onWidthChange={setContainerWidth}
+                onHeightChange={setContainerHeight}
+                onShapeChange={setContainerShape}
+                onPlantIdChange={v => {
+                  setContainerPlantId(v)
+                  if (!v) setContainerPlantedDate('')
+                }}
+                onPlantedDateChange={setContainerPlantedDate}
+                onAdd={handleAddContainer}
+                onCancel={resetAddFlow}
+              />
             )}
-          </div>
+          </AddFlowPanel>
         )}
 
         <p className="hint">
