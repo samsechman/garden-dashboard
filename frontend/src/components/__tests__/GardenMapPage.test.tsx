@@ -529,4 +529,68 @@ describe('GardenMapPage', () => {
       expect(screen.getByRole('button', { name: 'Add Bed here' })).toBeInTheDocument()
     })
   })
+
+  describe('selection reloads from the saved entity', () => {
+    it('reselecting a circle container after a bed shows its saved box and shape, not the unsaved edits', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+
+      await user.click(shape('Container Barrel'))
+      await user.clear(input('Width (inches)'))
+      await user.type(input('Width (inches)'), '30')
+      await user.selectOptions(input('Shape'), 'rectangle')
+      expectDims(60, 100, 30, 20)
+
+      await user.click(shape('Bed Bed A'))
+      expect(screen.getByText('Edit Bed A')).toBeInTheDocument()
+      expectDims(10, 10, 48, 24)
+
+      await user.click(shape('Container Barrel'))
+      expect(screen.getByText('Edit Barrel')).toBeInTheDocument()
+      expectDims(60, 100, 20, 20)
+      expect(input('Shape')).toHaveValue('circle')
+      expect(shape('Container Barrel').querySelector('circle')).not.toBeNull()
+      expect(updateContainer).not.toHaveBeenCalled()
+    })
+
+    it('selecting another bed after editing one loads the second bed\'s saved values', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+
+      await user.click(shape('Bed Bed A'))
+      await user.clear(input('Width (inches)'))
+      await user.type(input('Width (inches)'), '30')
+      expectDims(10, 10, 30, 24)
+
+      await user.click(shape('Bed Bed B'))
+      expect(screen.getByText('Edit Bed B')).toBeInTheDocument()
+      expectDims(100, 10, 20, 20)
+
+      await user.click(shape('Bed Bed A'))
+      expectDims(10, 10, 48, 24)
+      expect(updateBed).not.toHaveBeenCalled()
+    })
+
+    it('a bed selected right after a circle container is still overlap-checked as a rectangle', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+
+      await user.click(shape('Container Barrel'))
+      await user.click(shape('Bed Bed B'))
+
+      // Bed B (20 x 20) moved to (56, 32): box 56..76 x 32..52. As a rectangle it
+      // overlaps Bed A (10..58 x 10..34) in the corner 56..58 x 32..34. As a circle
+      // (center (66, 42), r 10) it would not: Bed A's nearest point (58, 34) is
+      // hypot(8, 8) ≈ 11.3 in away > 10.
+      await user.clear(input('X (inches)'))
+      await user.type(input('X (inches)'), '56')
+      await user.clear(input('Y (inches)'))
+      await user.type(input('Y (inches)'), '32')
+      expectDims(56, 32, 20, 20)
+      expect(screen.getByText('Would overlap Bed A on the garden map')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+      // Drawn as a rectangle, too.
+      expect(shape('Bed Bed B').querySelector('circle')).toBeNull()
+    })
+  })
 })

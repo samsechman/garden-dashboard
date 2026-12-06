@@ -1,7 +1,8 @@
 import type { MouseEvent, RefObject } from 'react'
 import type { Bed } from '../../api/garden'
 import type { Container } from '../../api/containers'
-import type { Shape, ResizeCorner } from '../../lib/geometry'
+import type { ResizeCorner } from '../../lib/geometry'
+import type { ParsedEdit } from '../../lib/editBox'
 import { HANDLE_CURSORS, HANDLE_SIZE, handleAnchor } from '../../lib/resize'
 
 interface Props {
@@ -15,13 +16,8 @@ interface Props {
   beds: Bed[]
   containers: Container[]
   selected: { type: 'bed' | 'container'; id: number } | null
-  editXNum: number
-  editYNum: number
-  editWNum: number
-  editHNum: number
-  editShape: Shape
-  editDimsValid: boolean
-  showHandles: boolean
+  /** The selected shape's parsed edit box; null when nothing is selected or the box is invalid. */
+  editBox: ParsedEdit | null
   /** Attached to the selected shape's <g> (for drag-to-move). */
   selectedNodeRef: RefObject<SVGGElement | null>
   handleRefs: Record<ResizeCorner, RefObject<SVGRectElement | null>>
@@ -43,13 +39,7 @@ export default function MapCanvas({
   beds,
   containers,
   selected,
-  editXNum,
-  editYNum,
-  editWNum,
-  editHNum,
-  editShape,
-  editDimsValid,
-  showHandles,
+  editBox,
   selectedNodeRef,
   handleRefs,
   onSelectShape,
@@ -77,11 +67,11 @@ export default function MapCanvas({
         const isSelected = selected?.type === 'bed' && selected.id === bed.id
         // While selected, render from the live edit state (so drag/resize and
         // the number inputs track in real time); otherwise from server state.
-        const useEditValues = isSelected && editDimsValid
-        const xInches = useEditValues ? editXNum : bed.x_inches
-        const yInches = useEditValues ? editYNum : bed.y_inches
-        const widthInches = useEditValues ? editWNum : bed.width_inches
-        const heightInches = useEditValues ? editHNum : bed.height_inches
+        const useEditValues = isSelected && editBox !== null
+        const xInches = useEditValues ? editBox.x : bed.x_inches
+        const yInches = useEditValues ? editBox.y : bed.y_inches
+        const widthInches = useEditValues ? editBox.width : bed.width_inches
+        const heightInches = useEditValues ? editBox.height : bed.height_inches
         const x = xInches * pxPerInch
         const y = yInches * pxPerInch
         const w = widthInches * pxPerInch
@@ -134,12 +124,12 @@ export default function MapCanvas({
       })}
       {containers.map(c => {
         const isSelected = selected?.type === 'container' && selected.id === c.id
-        const useEditValues = isSelected && editDimsValid
-        const xInches = useEditValues ? editXNum : c.x_inches
-        const yInches = useEditValues ? editYNum : c.y_inches
-        const widthInches = useEditValues ? editWNum : c.width_inches
-        const heightInches = useEditValues ? editHNum : c.height_inches
-        const shapeToRender = useEditValues ? editShape : c.shape
+        const useEditValues = isSelected && editBox !== null
+        const xInches = useEditValues ? editBox.x : c.x_inches
+        const yInches = useEditValues ? editBox.y : c.y_inches
+        const widthInches = useEditValues ? editBox.width : c.width_inches
+        const heightInches = useEditValues ? editBox.height : c.height_inches
+        const shapeToRender = useEditValues ? editBox.shape : c.shape
         const x = xInches * pxPerInch
         const y = yInches * pxPerInch
         const w = widthInches * pxPerInch
@@ -217,10 +207,10 @@ export default function MapCanvas({
           </g>
         )
       })}
-      {showHandles &&
+      {editBox !== null &&
         (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
           const { x: hx, y: hy } = handleAnchor(
-            corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, pxPerInch,
+            corner, { x: editBox.x, y: editBox.y, width: editBox.width, height: editBox.height }, pxPerInch,
           )
           return (
             <rect

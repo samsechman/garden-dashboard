@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type MouseEvent } from 'react'
+import { useState, useReducer, useEffect, useRef, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import interact from 'interactjs'
 import { listBeds, createBed, updateBed, listPlants, type Bed, type Plant } from '../api/garden'
@@ -13,6 +13,7 @@ import { ApiError } from '../api/client'
 import { shapesOverlap, type Shape } from '../lib/geometry'
 import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
+import { editReducer, parseEditBox, type ParsedEdit } from '../lib/editBox'
 import MapCanvas from './map/MapCanvas'
 import BedEditPanel from './map/BedEditPanel'
 import ContainerEditPanel from './map/ContainerEditPanel'
@@ -88,14 +89,11 @@ export default function GardenMapPage({ onLogout }: Props) {
   const [containerPlantId, setContainerPlantId] = useState('')
   const [containerPlantedDate, setContainerPlantedDate] = useState('')
 
-  // Selected bed or container, being edited via the panel below the canvas
-  const [selected, setSelected] = useState<Selection | null>(null)
-  const [editX, setEditX] = useState('')
-  const [editY, setEditY] = useState('')
-  const [editW, setEditW] = useState('')
-  const [editH, setEditH] = useState('')
+  // Selected bed or container (the reducer's target) and its staged edit box,
+  // edited via the panel below the canvas. Beds always carry shape 'rectangle'.
+  const [edit, dispatch] = useReducer(editReducer<Selection>, null)
+  const selected = edit ? edit.target : null
   const [editName, setEditName] = useState('')
-  const [editShape, setEditShape] = useState<Shape>('rectangle')
   const [editPlantId, setEditPlantId] = useState('')
   const [editPlantedDate, setEditPlantedDate] = useState('')
 
@@ -139,48 +137,31 @@ export default function GardenMapPage({ onLogout }: Props) {
   const selectedContainer =
     selected?.type === 'container' ? containers.find(c => c.id === selected.id) : undefined
 
-  const editXNum = Number(editX)
-  const editYNum = Number(editY)
-  const editWNum = Number(editW)
-  const editHNum = Number(editH)
-  const editDimsValid =
-    Number.isFinite(editXNum) && Number.isFinite(editYNum) && editWNum > 0 && editHNum > 0
+  // null when nothing is selected or the staged fields are not a valid box
+  const editBox = edit ? parseEditBox(edit.fields) : null
 
   // Kept in sync on every render (via effect, not during render) so interact.js
   // listeners set up once per selection always read the latest edit values
   // instead of a stale closure from whenever the effect last ran.
-  const latestEditRef = useRef<{ x: number; y: number; width: number; height: number; shape: Shape }>({
-    x: editXNum,
-    y: editYNum,
-    width: editWNum,
-    height: editHNum,
-    shape: 'rectangle',
-  })
+  const latestEditRef = useRef<ParsedEdit | null>(editBox)
   const bedsRef = useRef(beds)
   const containersRef = useRef(containers)
   useEffect(() => {
-    latestEditRef.current = {
-      x: editXNum,
-      y: editYNum,
-      width: editWNum,
-      height: editHNum,
-      shape: selected?.type === 'bed' ? 'rectangle' : editShape,
-    }
+    latestEditRef.current = editBox
     bedsRef.current = beds
     containersRef.current = containers
   })
 
   let editError: string | null = null
-  if (selected && editDimsValid) {
-    const candidateShape: Shape = selected.type === 'bed' ? 'rectangle' : editShape
+  if (selected && editBox) {
     const conflict = findMapConflict(
-      editXNum, editYNum, editWNum, editHNum, candidateShape, beds, containers, selected,
+      editBox.x, editBox.y, editBox.width, editBox.height, editBox.shape, beds, containers, selected,
     )
     if (conflict) editError = `Would overlap ${conflict.name} on the garden map`
   }
   const canSaveEdit =
     !!selected &&
-    editDimsValid &&
+    editBox !== null &&
     !editError &&
     !busy &&
     (selected.type === 'bed' || !!editName.trim())
@@ -208,7 +189,7 @@ export default function GardenMapPage({ onLogout }: Props) {
     const scaleY = svgHeight / rect.height
     const px = (e.clientX - rect.left) * scaleX
     const py = (e.clientY - rect.top) * scaleY
-    setSelected(null)
+    dispatch({ type: 'clear' })
     setAddType(null)
     setAddClick({ x: px / SCALE, y: py / SCALE })
   }
@@ -217,29 +198,29 @@ export default function GardenMapPage({ onLogout }: Props) {
     if (creating || busy) return
     resetAddFlow()
     if (selected && selected.type === type && selected.id === id) {
-      setSelected(null)
+      dispatch({ type: 'clear' })
       return
     }
     if (type === 'bed') {
       const b = beds.find(bed => bed.id === id)
       if (!b) return
-      setEditX(String(b.x_inches))
-      setEditY(String(b.y_inches))
-      setEditW(String(b.width_inches))
-      setEditH(String(b.height_inches))
+      dispatch({
+        type: 'select',
+        target: { type, id },
+        box: { x: b.x_inches, y: b.y_inches, width: b.width_inches, height: b.height_inches, shape: 'rectangle' },
+      })
     } else {
       const c = containers.find(container => container.id === id)
       if (!c) return
-      setEditX(String(c.x_inches))
-      setEditY(String(c.y_inches))
-      setEditW(String(c.width_inches))
-      setEditH(String(c.height_inches))
       setEditName(c.name)
-      setEditShape(c.shape)
       setEditPlantId(c.plant_id != null ? String(c.plant_id) : '')
       setEditPlantedDate(c.planted_date ?? '')
+      dispatch({
+        type: 'select',
+        target: { type, id },
+        box: { x: c.x_inches, y: c.y_inches, width: c.width_inches, height: c.height_inches, shape: c.shape },
+      })
     }
-    setSelected({ type, id })
   }
 
   function computeScale() {
@@ -250,7 +231,7 @@ export default function GardenMapPage({ onLogout }: Props) {
   }
 
   // Drag-to-move the selected bed or container. Only stages values into
-  // editX/editY — never calls the API. Overlapping moves are hard-blocked:
+  // the edit box's x/y — never calls the API. Overlapping moves are hard-blocked:
   // the shape simply stops following the cursor rather than snapping elsewhere.
   useEffect(() => {
     if (!selected) return
@@ -261,7 +242,9 @@ export default function GardenMapPage({ onLogout }: Props) {
     const interactable = interact(node).draggable({
       listeners: {
         start() {
-          dragStartRef.current = { x: latestEditRef.current.x, y: latestEditRef.current.y }
+          const e = latestEditRef.current
+          // null (invalid box) makes every move a no-op
+          dragStartRef.current = e ? { x: e.x, y: e.y } : null
           dragDeltaRef.current = { dx: 0, dy: 0 }
           dragScaleRef.current = computeScale()
         },
@@ -275,15 +258,14 @@ export default function GardenMapPage({ onLogout }: Props) {
           const dyInches = (dragDeltaRef.current.dy * scaleY) / SCALE
           const candidateX = start.x + dxInches
           const candidateY = start.y + dyInches
-          const { width, height, shape } = latestEditRef.current
-          if (!(width > 0) || !(height > 0)) return
+          const e = latestEditRef.current
+          if (!e) return
           const conflict = findMapConflict(
-            candidateX, candidateY, width, height, shape,
+            candidateX, candidateY, e.width, e.height, e.shape,
             bedsRef.current, containersRef.current, sel,
           )
           if (conflict) return
-          setEditX(String(candidateX))
-          setEditY(String(candidateY))
+          dispatch({ type: 'applyBox', box: { x: candidateX, y: candidateY } })
         },
       },
     })
@@ -297,51 +279,55 @@ export default function GardenMapPage({ onLogout }: Props) {
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
   const { handleRefs } = useResizeGesture({
-    activeKey: selected && editDimsValid ? `${selected.type}:${selected.id}` : null,
+    activeKey: selected && editBox ? `${selected.type}:${selected.id}` : null,
     pxPerInch: SCALE,
     minSize: RESIZE_MIN_SIZE,
     getScale: computeScale,
-    getStartBox: () => ({ x: editXNum, y: editYNum, width: editWNum, height: editHNum }),
+    // getStartBox and isAllowed only run while the handles exist, i.e. while
+    // editBox is non-null; the null branches are unreachable fallbacks.
+    getStartBox: () =>
+      editBox
+        ? { x: editBox.x, y: editBox.y, width: editBox.width, height: editBox.height }
+        : { x: 0, y: 0, width: 0, height: 0 },
     isAllowed: box =>
+      !!editBox &&
       !findMapConflict(
-        box.x, box.y, box.width, box.height, selected?.type === 'bed' ? 'rectangle' : editShape,
+        box.x, box.y, box.width, box.height, editBox.shape,
         beds, containers, selected,
       ),
     onResize: box => {
-      setEditX(String(box.x))
-      setEditY(String(box.y))
-      setEditW(String(box.width))
-      setEditH(String(box.height))
+      dispatch({ type: 'applyBox', box: { x: box.x, y: box.y, width: box.width, height: box.height } })
     },
   })
 
   async function handleSaveEdit() {
-    if (!selected || !canSaveEdit) return
+    // canSaveEdit implies editBox is non-null; the extra check narrows the type.
+    if (!selected || !canSaveEdit || !editBox) return
     setBusy(true)
     setError(null)
     try {
       if (selected.type === 'bed') {
         const updated = await updateBed(selected.id, {
-          x_inches: editXNum,
-          y_inches: editYNum,
-          width_inches: editWNum,
-          height_inches: editHNum,
+          x_inches: editBox.x,
+          y_inches: editBox.y,
+          width_inches: editBox.width,
+          height_inches: editBox.height,
         })
         setBeds(bs => bs.map(b => (b.id === selected.id ? updated : b)))
       } else {
         const updated = await updateContainer(selected.id, {
           name: editName.trim(),
-          x_inches: editXNum,
-          y_inches: editYNum,
-          width_inches: editWNum,
-          height_inches: editHNum,
-          shape: editShape,
+          x_inches: editBox.x,
+          y_inches: editBox.y,
+          width_inches: editBox.width,
+          height_inches: editBox.height,
+          shape: editBox.shape,
           plant_id: editPlantId ? Number(editPlantId) : null,
           planted_date: editPlantId && editPlantedDate ? editPlantedDate : null,
         })
         setContainers(cs => cs.map(c => (c.id === selected.id ? updated : c)))
       }
-      setSelected(null)
+      dispatch({ type: 'clear' })
     } catch (e) {
       setError(
         e instanceof ApiError
@@ -365,7 +351,7 @@ export default function GardenMapPage({ onLogout }: Props) {
     try {
       await deleteContainer(selected.id)
       setContainers(cs => cs.filter(x => x.id !== selected.id))
-      setSelected(null)
+      dispatch({ type: 'clear' })
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to remove container.')
     } finally {
@@ -501,13 +487,7 @@ export default function GardenMapPage({ onLogout }: Props) {
             beds={beds}
             containers={containers}
             selected={selected}
-            editXNum={editXNum}
-            editYNum={editYNum}
-            editWNum={editWNum}
-            editHNum={editHNum}
-            editShape={editShape}
-            editDimsValid={editDimsValid}
-            showHandles={!!selected && editDimsValid}
+            editBox={editBox}
             selectedNodeRef={selectedNodeRef}
             handleRefs={handleRefs}
             onSelectShape={handleSelectShape}
@@ -517,19 +497,19 @@ export default function GardenMapPage({ onLogout }: Props) {
         {selectedBed && (
           <BedEditPanel
             name={selectedBed.name}
-            editX={editX}
-            editY={editY}
-            editW={editW}
-            editH={editH}
+            editX={edit ? edit.fields.x : ''}
+            editY={edit ? edit.fields.y : ''}
+            editW={edit ? edit.fields.width : ''}
+            editH={edit ? edit.fields.height : ''}
             busy={busy}
             canSave={canSaveEdit}
             editError={editError}
-            onXChange={setEditX}
-            onYChange={setEditY}
-            onWChange={setEditW}
-            onHChange={setEditH}
+            onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
+            onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
+            onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
+            onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
             onSave={handleSaveEdit}
-            onCancel={() => setSelected(null)}
+            onCancel={() => dispatch({ type: 'clear' })}
           />
         )}
 
@@ -538,29 +518,29 @@ export default function GardenMapPage({ onLogout }: Props) {
             title={selectedContainer.name}
             plants={plants}
             editName={editName}
-            editX={editX}
-            editY={editY}
-            editW={editW}
-            editH={editH}
-            editShape={editShape}
+            editX={edit ? edit.fields.x : ''}
+            editY={edit ? edit.fields.y : ''}
+            editW={edit ? edit.fields.width : ''}
+            editH={edit ? edit.fields.height : ''}
+            editShape={edit ? edit.fields.shape : 'rectangle'}
             editPlantId={editPlantId}
             editPlantedDate={editPlantedDate}
             busy={busy}
             canSave={canSaveEdit}
             editError={editError}
             onNameChange={setEditName}
-            onXChange={setEditX}
-            onYChange={setEditY}
-            onWChange={setEditW}
-            onHChange={setEditH}
-            onShapeChange={setEditShape}
+            onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
+            onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
+            onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
+            onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
+            onShapeChange={shape => dispatch({ type: 'setShape', shape })}
             onPlantIdChange={v => {
               setEditPlantId(v)
               if (!v) setEditPlantedDate('')
             }}
             onPlantedDateChange={setEditPlantedDate}
             onSave={handleSaveEdit}
-            onCancel={() => setSelected(null)}
+            onCancel={() => dispatch({ type: 'clear' })}
             onDelete={handleDeleteContainer}
           />
         )}
