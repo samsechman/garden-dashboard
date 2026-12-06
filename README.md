@@ -125,7 +125,7 @@ graph TD
 | **Vite** | 8.0.12 | Dev server with `/api` proxy; production `tsc -b && vite build` |
 | **@vitejs/plugin-react** | 6.0.1 | Babel-based React fast refresh |
 | **react-router-dom** | 7.18.7 | Client-side routing (`HashRouter`, `Routes`, `useNavigate`) |
-| **interactjs** | 1.10.27 | Drag/resize gestures on the SVG canvases (`BedCard.tsx`, `GardenMapPage.tsx`) |
+| **interactjs** | 1.10.27 | Drag/resize gestures on the SVG canvases: drag-to-move in `BedCard.tsx` / `GardenMapPage.tsx`, corner resize via the shared `useResizeGesture` hook |
 | **vitest** | 4.1.9 | Test runner; config lives under the `test` key in `vite.config.ts` |
 | **jsdom** | 29.1.1 | DOM environment for Vitest (`environment: 'jsdom'`) |
 | **@testing-library/react** | 16.3.2 | Component rendering and queries in tests |
@@ -304,20 +304,39 @@ garden-dashboard/
     │   ├── lib/
     │   │   ├── geometry.ts          # Shared overlap/bounds/resize-corner math for both canvases
     │   │   ├── geometry.test.ts     # Vitest unit tests for the geometry helpers
+    │   │   ├── resize.ts            # Corner-resize constants + pointer-delta → box math shared by both canvases
+    │   │   ├── resize.test.ts       # Vitest unit tests for the resize helpers (hand-computed boxes)
     │   │   ├── dates.ts             # todayISO(), fmtRelative(), fmtMonthDay(), fmtMonthDayYear()
     │   │   ├── dates.test.ts        # Vitest unit tests for the date helpers (fake timers)
     │   │   ├── moisture.ts          # moistureLevel() thresholds + LEVEL_LABELS
     │   │   └── moisture.test.ts     # Vitest unit tests for the moisture helpers
     │   ├── hooks/
     │   │   ├── useAsync.ts          # useAsync(load, deps) → { data, loading, error, refetch }
-    │   │   └── useAsync.test.ts     # renderHook tests: loading/data/error, refetch, races, StrictMode
+    │   │   ├── useAsync.test.ts     # renderHook tests: loading/data/error, refetch, races, StrictMode
+    │   │   ├── useResizeGesture.ts  # Four-corner drag-to-resize (interact.js), shared by both canvases
+    │   │   └── useResizeGesture.test.tsx  # Fake interact.js: attach/unset per activeKey, delta math, isAllowed blocking
     │   ├── components/
     │   │   ├── LoginPage.tsx        # Username/password form
     │   │   ├── RegisterPage.tsx     # Registration form
     │   │   ├── DashboardPage.tsx    # Main view: weather, recommendations, bed summaries + logging
     │   │   ├── GardenPage.tsx       # Bed list + per-bed placement editor
-    │   │   ├── GardenMapPage.tsx    # Whole-garden SVG canvas: place/drag/resize beds + containers
-    │   │   ├── BedCard.tsx          # Per-bed SVG canvas: add/drag/resize/remove plants
+    │   │   ├── GardenMapPage.tsx    # Whole-garden map: state, effects and handlers for placing/dragging/resizing beds + containers
+    │   │   ├── map/                 # GardenMapPage's presentational pieces (props in, JSX out; no state or effects)
+    │   │   │   ├── MapCanvas.tsx          # The <svg>: background, beds, containers, resize handles
+    │   │   │   ├── BedEditPanel.tsx       # "Edit {bed}" panel
+    │   │   │   ├── ContainerEditPanel.tsx # "Edit {container}" panel (name, shape, plant, planted date)
+    │   │   │   ├── DimensionFields.tsx    # X / Y / Width / Height inputs shared by both edit panels
+    │   │   │   ├── AddFlowPanel.tsx       # "At x", y"" panel with the bed/container chooser; hosts a form as children
+    │   │   │   ├── AddBedForm.tsx         # New-bed form
+    │   │   │   ├── AddContainerForm.tsx   # New-container form
+    │   │   │   └── __tests__/             # BedEditPanel, ContainerEditPanel, AddForms (AddFlowPanel + both forms)
+    │   │   ├── BedCard.tsx          # Per-bed canvas: state, effects and handlers for adding/dragging/resizing/removing plants
+    │   │   ├── bed/                 # BedCard's presentational pieces (props in, JSX out; no state or effects)
+    │   │   │   ├── BedHeader.tsx          # Bed name (click to rename) + Delete bed
+    │   │   │   ├── BedCanvas.tsx          # The <svg>: background, placements, resize handles
+    │   │   │   ├── PlacementEditPanel.tsx # "Edit {plant}" panel
+    │   │   │   ├── AddPlantPanel.tsx      # "Add plant" panel
+    │   │   │   └── __tests__/             # PlacementEditPanel, AddPlantPanel
     │   │   ├── SettingsPage.tsx     # Zone, location, OWM API key
     │   │   ├── WeatherWidget.tsx    # Current conditions, frost/heat alerts, 7-day forecast strip
     │   │   ├── MoistureWidget.tsx   # Latest moisture reading + inline log form for a bed
@@ -327,7 +346,10 @@ garden-dashboard/
     │   │       ├── LoginPage.test.tsx     # Vitest + RTL; mocks api/auth login()
     │   │       ├── RegisterPage.test.tsx  # Vitest + RTL; mocks api/auth register()
     │   │       ├── RainfallLogForm.test.tsx  # Validation, submit/onLogged, pending state; mocks api/rainfall
-    │   │       └── MoistureWidget.test.tsx   # Fetch-on-mount pattern: loading → reading, log + errors; mocks api/moisture
+    │   │       ├── MoistureWidget.test.tsx   # Fetch-on-mount pattern: loading → reading, log + errors; mocks api/moisture
+    │   │       ├── GardenMapPage.test.tsx    # Characterization: edit/save/delete/add/move/resize flows; fake interact.js
+    │   │       ├── BedCard.flows.test.tsx    # Characterization: edit/save/move/resize/remove/add/rename flows; fake interact.js
+    │   │       └── BedCard.resizeHandles.test.tsx  # Regression: handles re-attach after Width/Height is cleared and retyped
     │   ├── test/
     │   │   └── setup.ts             # Vitest setup: jest-dom matchers + RTL cleanup
     │   └── assets/                  # hero.png, react.svg, vite.svg
@@ -462,10 +484,19 @@ Writes to `.env` use `os.replace()` on a `.tmp` sibling for atomicity.
 
 `src/hooks/useAsync.ts` exports `useAsync(load, deps)`, which returns `{ data, loading, error, refetch }`. It calls `load()` on mount and whenever a value in `deps` changes (like `useEffect`); `refetch()` runs it again. Only the most recent request may update state, so results from a superseded request, from before unmount, or from StrictMode's first effect run are dropped. `data` is kept while reloading and after a failed reload. `error` is the `ApiError` message, or `'Failed to load.'` for anything else. `WeatherWidget` uses it; `SettingsPage` and the other components still manage their own loading/error state with `useState` + `useEffect`.
 
+`src/hooks/useResizeGesture.ts` is the four-corner drag-to-resize used by both canvases. It returns `handleRefs` for the four handle `<rect>`s and attaches interact.js listeners once per `activeKey` (`null` = nothing attached), to whichever handle nodes are mounted when its effect runs. Each move proposes a box from the gesture's start box plus the accumulated pointer delta; the box is passed to `onResize` only if `isAllowed` accepts it, so a blocked resize simply stops following the pointer. The callbacks always see the latest render's values (`useEffectEvent`), so re-renders never re-attach the listeners mid-gesture. Callers set `activeKey` to `null` whenever the handles are not rendered (no selection, or Width/Height cleared or zero), so the listeners move to the new `<rect>`s when the handles remount.
+
 `src/lib/` holds the shared pure-function modules, each with its own Vitest file:
 - `geometry.ts` — overlap, bounds, and corner-resize math used by both SVG canvases (`BedCard`, `GardenMapPage`)
+- `resize.ts` — `HANDLE_SIZE`, `RESIZE_MIN_SIZE`, `HANDLE_CURSORS`, `pixelDeltaToInches()`, `resizeFromPointerDelta()` (pointer delta → clamped box), `svgScale()`, `handleAnchor()`
 - `dates.ts` — `todayISO()` (local `YYYY-MM-DD`), `fmtRelative()` ("5m ago"), `fmtMonthDay()` / `fmtMonthDayYear()`
 - `moisture.ts` — `moistureLevel()` thresholds (dry < 25 ≤ low < 50 ≤ good < 75 ≤ wet) and `LEVEL_LABELS`
+
+### Canvas components — `BedCard`, `GardenMapPage` and their `bed/` / `map/` pieces
+
+Both canvases are split into one stateful parent and several presentational children. `BedCard.tsx` and `GardenMapPage.tsx` own every `useState`, `useRef`, effect, interact.js setup, `useResizeGesture` call, handler and derived value (`editDimsValid`, `editError`, `canSaveEdit`, the add-form overlap errors, …). The components in `src/components/bed/` and `src/components/map/` only take values and callbacks as explicit typed props and return JSX: they hold no state and no effects. Refs the parent needs (`svgRef`, the selected shape's node ref, the resize `handleRefs`, the bed name input) are passed down as props, and child refs attach during commit, before the parent's effects run. The split was a pure extraction: the rendered HTML was checked byte-for-byte against the pre-split markup in every UI state (selection, edit errors, cleared dimensions, add panels, name editing).
+
+`BedCard`'s rename save is guarded by a synchronous in-flight ref, so a blur that arrives while the Enter-triggered `updateBed` is still pending (browsers may blur an input when it becomes disabled) is ignored instead of saving twice.
 
 ---
 
@@ -1031,7 +1062,7 @@ pytest -k "lockout"       # by keyword
 
 **Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
 
-**Total collected**: **90 tests** across 9 test files.
+**Total collected**: **200 tests** across 19 test files.
 
 | File | What's covered |
 |------|----------------|
@@ -1039,19 +1070,26 @@ pytest -k "lockout"       # by keyword
 | `src/lib/geometry.test.ts` | `fitsWithinBounds`, `shapesOverlap` (rect/rect, circle/circle, rect/circle), `resizeCorner` |
 | `src/lib/dates.test.ts` | `todayISO` returns the local calendar date (late evening / just after midnight); `fmtRelative` boundaries (just now, minutes, hours, days, future → "just now", unparseable → `''`); `fmtMonthDay` / `fmtMonthDayYear` read `YYYY-MM-DD` as a local date |
 | `src/lib/moisture.test.ts` | `moistureLevel` on both sides of each threshold (0, 24/25, 49/50, 74/75, 100); `LEVEL_LABELS` |
+| `src/lib/resize.test.ts` | Resize constants; `pixelDeltaToInches` (scale before px/in, per axis); `resizeFromPointerDelta` hand-computed boxes and the minimum-size clamp for each corner at map (2 px/in) and bed (4 px/in) scales; `svgScale`; `handleAnchor` |
+| `src/hooks/useResizeGesture.test.tsx` | With a recording fake `interactjs`: nothing attached while `activeKey` is `null`; four start/move attachments otherwise; unset + re-attach when `activeKey` changes, unset on `null` and unmount; candidate box from start box + scale + accumulated delta; `isAllowed` rejection skips `onResize`; per-corner deltas; latest callbacks used without re-attaching |
 | `src/hooks/useAsync.test.ts` | Loading → data; `ApiError` message vs generic `'Failed to load.'`; `refetch()` reloads and keeps previous data meanwhile; a slower earlier request (after a deps change or `refetch()`) doesn't overwrite a newer one; StrictMode double effect; no console error after unmount (React 19 ignores post-unmount `setState` silently, so the race tests are what actually exercise the cancel flag) |
 | `src/components/__tests__/LoginPage.test.tsx` | Renders fields + button, `successMessage` with `role="status"`, calls `onLogin` on success, renders `ApiError` with `role="alert"` without calling `onLogin`; mocks `api/auth` `login()` |
 | `src/components/__tests__/RegisterPage.test.tsx` | Renders fields + button, client-side password-mismatch guard (no `register()` call), calls `onRegistered` with trimmed username, renders `ApiError` with `role="alert"`; mocks `api/auth` `register()` |
 | `src/components/__tests__/RainfallLogForm.test.tsx` | Form toggles open/closed; empty, negative, and future-time entries rejected inline with no API call; valid submit sends `{ rainfall_in, logged_at }` (local time → ISO), calls `onLogged` once, shows "Logged ✓"; `ApiError` message shown without `onLogged`; Save disabled ("Saving…") while pending; "When" defaults to the current time each time the form is opened |
 | `src/components/__tests__/MoistureWidget.test.tsx` | Loading marker → latest reading with level label and relative age; "No readings yet" for `null`; saving sends the slider value and shows the new reading; `ApiError` and generic save errors shown with the form left open |
+| `src/components/__tests__/GardenMapPage.test.tsx` | Characterization tests under `MemoryRouter`: load-failure banner; select/Cancel; bed Save payload (exactly the four numbers) and re-render; overlap error disables Save; container Save payload (trimmed name, shape, plant/date or nulls; "— none —" clears and disables the date); delete with confirm cancelled/accepted; Save failure (`ApiError` message, generic fallback) keeps the selection; add flow (clicked position, overlap disables Add, `createBed`/`createContainer` payloads); resize and drag-to-move via the fake interact.js, including blocking at a neighbor; two `CURRENT BEHAVIOR` tests (see §13) |
+| `src/components/__tests__/BedCard.flows.test.tsx` | Characterization tests: select/edit/Save payload incl. shape; "Would go outside the bed" / "Would overlap another plant" disable Save; drag-to-move drop persists rounded to 2 decimals, invalid drop shows "Can't drop there" with no API call; resize blocked at the bed edge and at a neighbor; Remove plant; add-plant payload from the clicked x/y; rename: Enter saves once with the trimmed name, a blur during the in-flight save is ignored, Escape reverts without saving, the guard clears after a successful and after a failed save |
+| `src/components/__tests__/BedCard.resizeHandles.test.tsx` | Regression: after Width (or Height, via 0) is cleared and retyped, the four new handle `<rect>`s get live interact.js attachments and the old ones are unset |
+| `src/components/bed/__tests__/*.test.tsx` | `PlacementEditPanel`, `AddPlantPanel`: labels and values, onChange receives the typed value, button callbacks, busy disables everything ("Saving…"/"Adding…"), Save/Add follow `canSave`/`canAdd`, error text only when provided |
+| `src/components/map/__tests__/*.test.tsx` | `BedEditPanel`, `ContainerEditPanel`, `AddFlowPanel`, `AddBedForm`, `AddContainerForm`: same checks as the bed panels, plus the Planted date disabled when no plant is chosen and the chooser/children of `AddFlowPanel` |
 
 ```bash
 cd frontend
-npm test                  # run all 90 tests once (vitest run)
+npm test                  # run all 200 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
-**Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; in component tests that use user-event, fake only the clock with `vi.useFakeTimers({ toFake: ['Date'] })` so user-event's own timers keep running. Build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file (see `LoginPage.test.tsx`). For datetime-local and range inputs, set the value with `fireEvent.change` rather than typing. **Components that fetch on mount** use the same `vi.mock()` of the API module, reset with `vi.resetAllMocks()` in `beforeEach`; each test sets the mount call's result (`mockResolvedValue`/`mockRejectedValue`), asserts the loading state synchronously right after `render`, then `await`s a `findBy*` query for the loaded state before interacting, so no state update lands outside `act()` (see `MoistureWidget.test.tsx`).
+**Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; in component tests that use user-event, fake only the clock with `vi.useFakeTimers({ toFake: ['Date'] })` so user-event's own timers keep running. Build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file (see `LoginPage.test.tsx`). For datetime-local and range inputs, set the value with `fireEvent.change` rather than typing. **Components that fetch on mount** use the same `vi.mock()` of the API module, reset with `vi.resetAllMocks()` in `beforeEach`; each test sets the mount call's result (`mockResolvedValue`/`mockRejectedValue`), asserts the loading state synchronously right after `render`, then `await`s a `findBy*` query for the loaded state before interacting, so no state update lands outside `act()` (see `MoistureWidget.test.tsx`). **Canvas tests** mock `interactjs` with a recording fake (each `draggable()` call stores the node, its listeners and an `unset()` spy; see `useResizeGesture.test.tsx`) and drive gestures by calling those listeners inside `act()`. They stub `SVGElement.prototype.getBoundingClientRect` to report each element's own `width`/`height` attributes at `(0, 0)`, since jsdom reports zero size; that makes the screen-to-SVG scale 1, so expected inches can be hand-computed (written in comments next to each expectation). Characterization tests that pin down behavior which may be a bug are marked with a `// CURRENT BEHAVIOR, possibly a bug:` comment, so a later fix knows to flip them.
 
 ---
 
@@ -1122,7 +1160,7 @@ pytest          # all 675 tests; no .env required
 
 ```bash
 cd frontend
-npm test            # all 90 tests once
+npm test            # all 200 tests once
 npm run test:watch  # re-run on change
 npm run lint        # ESLint (0 errors)
 ```
@@ -1448,9 +1486,9 @@ python backup_db.py
 
 **Production serving of the frontend is not yet documented or tested.** The backend serves only the JSON API. Running the built frontend in production requires a reverse proxy (or equivalent) that serves `frontend/dist/` and forwards `/api/*` to uvicorn with the `/api` prefix stripped. No nginx/Caddy configuration is included, and how cookies, CSRF, `ALLOWED_ORIGINS`, and TLS behave in that setup has not been verified.
 
-**Partial frontend test coverage.** 90 Vitest tests pass across 9 files. Covered: the `geometry`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync` hook, `App.tsx` routing and auth gating (with the pages stubbed), and the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components. Not covered: `DashboardPage`, `WeatherWidget`, `SettingsPage`, `GardenPage`, `GardenMapPage`, `BedCard`, `FertilizerLogPanel`, and the `src/api/` layer.
+**Partial frontend test coverage.** 200 Vitest tests pass across 19 files. Covered: the `geometry`, `resize`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `DashboardPage`, `WeatherWidget`, `SettingsPage`, `GardenPage`, `FertilizerLogPanel`, and the `src/api/` layer. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand; `BedCard`'s swallow-the-click-after-a-drag timer and the red outline over an invalid drop spot are untested.
 
-**Frontend architecture debt.** The two canvas components are oversized: `GardenMapPage.tsx` is ~1100 lines and `BedCard.tsx` ~870, and between them they hold 45 of the frontend's 109 `useState` calls and all 31 of its `useRef` calls. Several of those refs exist purely to mirror state (and in `BedCard` one function) so that long-lived interact.js drag/resize listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. The drag-to-move and four-corner resize wiring (interact.js setup, start/delta/scale refs, bounds and overlap checks) is written separately in each of the two components. Data fetching is hand-rolled in every fetching component except `WeatherWidget` (which uses `useAsync`), with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
+**Frontend architecture debt.** The canvases' JSX now lives in `bed/` and `map/`, but `GardenMapPage.tsx` (~630 lines) and `BedCard.tsx` (~570) still hold all of their state and logic: 45 of the frontend's 109 `useState` calls and 18 of its 22 `useRef` calls (the other 4 are the resize handles in `useResizeGesture`). Several of those refs exist purely to mirror state (and in `BedCard` one function) so that the long-lived interact.js drag-to-move listeners don't read stale closures — a workaround that would be unnecessary with a different state shape. Corner resize is shared through `useResizeGesture`, but drag-to-move (interact.js setup, start/delta/scale tracking, bounds and overlap checks) is still written separately in each component. Data fetching is hand-rolled in every fetching component except `WeatherWidget` (which uses `useAsync`), with no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
 
 **SettingsPage is not on `useAsync`.** It copies the loaded settings into editable form state and shares one message slot between load and save errors, which doesn't map onto the hook without workarounds. Splitting it into a loader (using `useAsync`) and a form component seeded from the loaded data would fit.
 
@@ -1460,13 +1498,17 @@ python backup_db.py
 
 **Moisture logging does not refresh recommendations.** Logging a moisture reading from the dashboard (the inline `MoistureCell` on each bed card) updates only that bed's badge; it does not re-fetch `/dashboard`, so recommendations remain stale until the next page load. The rainfall form on the same card does refresh.
 
+**Canvas edit quirks pinned by tests, not yet fixed.** Clearing the X or Y input counts as 0 (`Number('')` is 0), so the shape jumps to that edge and Save sends 0; Width/Height are not affected because they must be > 0. After a failed load, `GardenMapPage` still renders the empty map under the error and lets you start adding shapes. Both are covered by `// CURRENT BEHAVIOR, possibly a bug:` tests in `GardenMapPage.test.tsx`.
+
+**Map drag-to-move can use an outdated scale.** `GardenMapPage`'s drag-to-move listeners are attached once per selection and keep that render's `computeScale` (and so its canvas size). If the canvas grows while a shape stays selected (something moved or resized past 240 in), a later drag-to-move converts pixels to inches with the old size. Corner resize is not affected, since `useResizeGesture` always reads the latest values. Not yet covered by a test.
+
 **Sensor support is manual only.** The `MoistureSensor` ABC is in place but only `ManualSensor` is implemented. Integrating a hardware sensor (e.g. Xiaomi Mi Flora BLE) requires implementing the ABC and calling `set_sensor()` at startup.
 
 **OWM One Call 3.0 requires a paid subscription.** The free OWM tier does not include One Call 3.0. Users need a paid OWM subscription for weather features to work.
 
 ### Potential future work
 
-- **Frontend refactor (remaining)** — split `GardenMapPage.tsx` and `BedCard.tsx`; extract a shared drag/resize hook and remove the stale-closure ref workarounds; move the edit-box state (x/y/width/height/shape) into a reducer; move the remaining fetch-on-mount components onto `useAsync`; extend Vitest coverage to the untested components and the API layer
+- **Frontend refactor (remaining)** — extract a shared drag-to-move hook (as `useResizeGesture` did for resize) and remove the stale-closure ref workarounds; move the edit-box state (x/y/width/height/shape) into a reducer, checked against the `GardenMapPage` / `BedCard` characterization tests; regroup the widest presentational props (`MapCanvas` 20, `ContainerEditPanel` 24, `AddContainerForm` 18); move the remaining fetch-on-mount components onto `useAsync`; extend Vitest coverage to the untested components and the API layer
 - **UI redesign**
 - **Document and test production serving of the frontend** — a reverse-proxy setup that serves `frontend/dist/` and forwards `/api/*` (prefix stripped) to uvicorn, with cookies, CSRF, `ALLOWED_ORIGINS`, and TLS verified end to end
 - **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
