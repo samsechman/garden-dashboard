@@ -58,6 +58,9 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const [editingName, setEditingName] = useState(false)
   const [nameValue, setNameValue] = useState(bed.name)
   const nameInputRef = useRef<HTMLInputElement>(null)
+  // Synchronous re-entrancy guard for the rename save: a blur arriving while the
+  // Enter-triggered save is in flight must not save again (busy updates too late).
+  const renameInFlightRef = useRef(false)
 
   // Drag-and-drop: every plant can be dragged directly (no need to select first).
   // nodeRefs maps placement id -> its <g> node so interact.js can attach to each.
@@ -391,6 +394,8 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       setEditingName(false)
       return
     }
+    if (renameInFlightRef.current) return
+    renameInFlightRef.current = true
     setBusy(true)
     try {
       await updateBed(bed.id, { name: trimmed })
@@ -399,6 +404,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       setError(e instanceof ApiError ? e.message : 'Failed to rename bed.')
       setNameValue(bed.name)
     } finally {
+      renameInFlightRef.current = false
       setBusy(false)
       setEditingName(false)
     }

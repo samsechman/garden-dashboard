@@ -11,6 +11,7 @@ import {
   type Placement,
   type Plant,
 } from '../../api/garden'
+import { ApiError } from '../../api/client'
 import BedCard from '../BedCard'
 
 // Characterization tests: they pin down CURRENT behavior of BedCard's
@@ -340,9 +341,7 @@ describe('BedCard flows', () => {
       expect(onRename).toHaveBeenCalledTimes(1)
     })
 
-    // CURRENT BEHAVIOR, possibly a bug: a blur arriving while the Enter save is
-    // still in flight runs commitNameEdit again, so updateBed is called twice.
-    it('Enter followed by a blur calls updateBed twice', async () => {
+    it('Enter followed by a blur while the save is in flight calls updateBed and onRename once', async () => {
       const user = userEvent.setup()
       let resolve!: (b: Bed) => void
       vi.mocked(updateBed).mockReturnValue(new Promise<Bed>(r => (resolve = r)))
@@ -353,12 +352,79 @@ describe('BedCard flows', () => {
       await user.type(input('Bed name'), '  Raised bed  {Enter}')
       expect(updateBed).toHaveBeenCalledTimes(1)
 
+      // The save is still pending; a blur (e.g. from the input becoming disabled) is ignored.
       fireEvent.blur(input('Bed name'))
-      expect(updateBed).toHaveBeenCalledTimes(2)
-      expect(updateBed).toHaveBeenNthCalledWith(2, 1, { name: 'Raised bed' })
+      expect(updateBed).toHaveBeenCalledTimes(1)
 
       await act(async () => resolve({ ...(BED as Bed), name: 'Raised bed' }))
+      expect(updateBed).toHaveBeenCalledTimes(1)
+      expect(updateBed).toHaveBeenCalledWith(1, { name: 'Raised bed' })
+      expect(onRename).toHaveBeenCalledTimes(1)
+      expect(onRename).toHaveBeenCalledWith('Raised bed')
+      expect(screen.queryByLabelText('Bed name')).not.toBeInTheDocument()
+    })
+
+    it('Escape after typing a new name does not save and shows the original name again', async () => {
+      const user = userEvent.setup()
+      const { onRename } = renderCard()
+
+      await user.click(screen.getByTitle('Click to rename'))
+      await user.clear(input('Bed name'))
+      await user.type(input('Bed name'), 'Something else{Escape}')
+
+      expect(screen.queryByLabelText('Bed name')).not.toBeInTheDocument()
+      expect(screen.getByTitle('Click to rename')).toHaveTextContent(/^Bed A$/)
+      expect(updateBed).not.toHaveBeenCalled()
+      expect(onRename).not.toHaveBeenCalled()
+    })
+
+    it('after a successful save, a later rename saves again', async () => {
+      const user = userEvent.setup()
+      vi.mocked(updateBed).mockResolvedValue(BED as Bed)
+      const { onRename } = renderCard()
+
+      await user.click(screen.getByTitle('Click to rename'))
+      await user.clear(input('Bed name'))
+      await user.type(input('Bed name'), 'Raised bed{Enter}')
+      await waitFor(() => expect(screen.queryByLabelText('Bed name')).not.toBeInTheDocument())
+      expect(onRename).toHaveBeenLastCalledWith('Raised bed')
+
+      // The bed prop still says "Bed A" (onRename is a mock), so "Herb bed" is a change.
+      await user.click(screen.getByTitle('Click to rename'))
+      await user.clear(input('Bed name'))
+      await user.type(input('Bed name'), 'Herb bed{Enter}')
+      await waitFor(() => expect(screen.queryByLabelText('Bed name')).not.toBeInTheDocument())
+
+      expect(updateBed).toHaveBeenCalledTimes(2)
+      expect(updateBed).toHaveBeenNthCalledWith(2, 1, { name: 'Herb bed' })
       expect(onRename).toHaveBeenCalledTimes(2)
+      expect(onRename).toHaveBeenLastCalledWith('Herb bed')
+    })
+
+    it('after a failed save, the error shows and a later rename saves again', async () => {
+      const user = userEvent.setup()
+      vi.mocked(updateBed)
+        .mockRejectedValueOnce(new ApiError(500, 'Server said no.'))
+        .mockResolvedValueOnce(BED as Bed)
+      const { onRename } = renderCard()
+
+      await user.click(screen.getByTitle('Click to rename'))
+      await user.clear(input('Bed name'))
+      await user.type(input('Bed name'), 'Raised bed{Enter}')
+      expect(await screen.findByRole('alert')).toHaveTextContent('Server said no.')
+      // The failed rename reverts the displayed name and closes the input.
+      await waitFor(() => expect(screen.queryByLabelText('Bed name')).not.toBeInTheDocument())
+      expect(screen.getByTitle('Click to rename')).toHaveTextContent(/^Bed A$/)
+      expect(onRename).not.toHaveBeenCalled()
+
+      await user.click(screen.getByTitle('Click to rename'))
+      await user.clear(input('Bed name'))
+      await user.type(input('Bed name'), 'Herb bed{Enter}')
+      await waitFor(() => expect(onRename).toHaveBeenCalledWith('Herb bed'))
+
+      expect(updateBed).toHaveBeenCalledTimes(2)
+      expect(updateBed).toHaveBeenNthCalledWith(2, 1, { name: 'Herb bed' })
+      expect(onRename).toHaveBeenCalledTimes(1)
     })
   })
 })
