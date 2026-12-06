@@ -1,6 +1,7 @@
 import type { MouseEvent, RefObject } from 'react'
 import type { Placement } from '../../api/garden'
-import type { Shape, ResizeCorner } from '../../lib/geometry'
+import type { ResizeCorner } from '../../lib/geometry'
+import type { ParsedEdit } from '../../lib/editBox'
 import { HANDLE_CURSORS, HANDLE_SIZE, handleAnchor } from '../../lib/resize'
 
 interface Props {
@@ -14,13 +15,8 @@ interface Props {
   selectedId: number | null
   liveDrag: { id: number; x: number; y: number; valid: boolean } | null
   busy: boolean
-  editXNum: number
-  editYNum: number
-  editWNum: number
-  editHNum: number
-  editShape: Shape
-  editDimsValid: boolean
-  showHandles: boolean
+  /** The selected placement's parsed edit box; null when nothing is selected or the box is invalid. */
+  editBox: ParsedEdit | null
   handleRefs: Record<ResizeCorner, RefObject<SVGRectElement | null>>
   registerNode: (id: number, el: SVGGElement | null) => void
   /** Pointer click on a placement (the parent ignores clicks right after a drag). */
@@ -50,13 +46,7 @@ export default function BedCanvas({
   selectedId,
   liveDrag,
   busy,
-  editXNum,
-  editYNum,
-  editWNum,
-  editHNum,
-  editShape,
-  editDimsValid,
-  showHandles,
+  editBox,
   handleRefs,
   registerNode,
   onPlacementClick,
@@ -86,14 +76,14 @@ export default function BedCanvas({
         const isSelected = p.id === selectedId
         // While selected, render from the live edit state (so drag/resize and
         // the number inputs track in real time); otherwise from server state.
-        const useEditValues = isSelected && editDimsValid
+        const useEditValues = isSelected && editBox !== null
         const live = liveDrag && liveDrag.id === p.id ? liveDrag : null
         const invalidDrop = !!live && !live.valid
-        const xInches = live ? live.x : useEditValues ? editXNum : p.x_inches
-        const yInches = live ? live.y : useEditValues ? editYNum : p.y_inches
-        const widthInches = useEditValues ? editWNum : p.width_inches
-        const heightInches = useEditValues ? editHNum : p.height_inches
-        const shapeToRender = useEditValues ? editShape : p.shape
+        const xInches = live ? live.x : useEditValues ? editBox.x : p.x_inches
+        const yInches = live ? live.y : useEditValues ? editBox.y : p.y_inches
+        const widthInches = useEditValues ? editBox.width : p.width_inches
+        const heightInches = useEditValues ? editBox.height : p.height_inches
+        const shapeToRender = useEditValues ? editBox.shape : p.shape
         const x = xInches * pxPerInch
         const y = yInches * pxPerInch
         const w = widthInches * pxPerInch
@@ -166,10 +156,10 @@ export default function BedCanvas({
           </g>
         )
       })}
-      {showHandles &&
+      {editBox !== null &&
         (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
           const { x: hx, y: hy } = handleAnchor(
-            corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, pxPerInch,
+            corner, { x: editBox.x, y: editBox.y, width: editBox.width, height: editBox.height }, pxPerInch,
           )
           return (
             <rect

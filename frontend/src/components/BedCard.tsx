@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type KeyboardEvent, type MouseEvent } from 'react'
+import { useState, useReducer, useRef, useEffect, type KeyboardEvent, type MouseEvent } from 'react'
 import interact from 'interactjs'
 import {
   updateBed,
@@ -15,6 +15,7 @@ import { fitsWithinBounds, shapesOverlap, type Shape } from '../lib/geometry'
 import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
 import { todayISO } from '../lib/dates'
+import { editReducer, parseEditBox, type ParsedEdit } from '../lib/editBox'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
 import BedHeader from './bed/BedHeader'
@@ -38,13 +39,10 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
 
   const svgRef = useRef<SVGSVGElement>(null)
 
-  // Selected placement, being edited via the panel below the canvas
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [editX, setEditX] = useState('')
-  const [editY, setEditY] = useState('')
-  const [editW, setEditW] = useState('')
-  const [editH, setEditH] = useState('')
-  const [editShape, setEditShape] = useState<Shape>('rectangle')
+  // Selected placement (target = placement id) and its staged edit box, edited
+  // via the panel below the canvas
+  const [edit, dispatch] = useReducer(editReducer<number>, null)
+  const selectedId = edit ? edit.target : null
 
   // Add mode: canvas position (in inches) the user clicked to add a plant into
   const [addClick, setAddClick] = useState<{ x: number; y: number } | null>(null)
@@ -74,38 +72,34 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const svgWidth = bed.width_inches * SCALE
   const svgHeight = bed.height_inches * SCALE
 
-  const editXNum = Number(editX)
-  const editYNum = Number(editY)
-  const editWNum = Number(editW)
-  const editHNum = Number(editH)
-  const editDimsValid =
-    Number.isFinite(editXNum) && Number.isFinite(editYNum) && editWNum > 0 && editHNum > 0
+  // null when nothing is selected or the staged fields are not a valid box
+  const editBox = edit ? parseEditBox(edit.fields) : null
 
   // Kept in sync on every render (via effect, not during render) so interact.js
   // listeners set up once per selection always read the latest edit values
   // instead of a stale closure from whenever the effect last ran.
-  const latestEditRef = useRef({ x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape })
+  const latestEditRef = useRef<ParsedEdit | null>(editBox)
   const placementsRef = useRef(placements)
   const busyRef = useRef(busy)
   const selectedIdRef = useRef(selectedId)
   const persistMoveRef = useRef<(id: number, x: number, y: number) => Promise<void>>(async () => {})
   useEffect(() => {
-    latestEditRef.current = { x: editXNum, y: editYNum, width: editWNum, height: editHNum, shape: editShape }
+    latestEditRef.current = editBox
     placementsRef.current = placements
     busyRef.current = busy
     selectedIdRef.current = selectedId
   })
 
   let editError: string | null = null
-  if (selected && editDimsValid) {
-    if (!fitsWithinBounds(editXNum, editYNum, editWNum, editHNum, bed.width_inches, bed.height_inches)) {
+  if (selected && editBox) {
+    if (!fitsWithinBounds(editBox.x, editBox.y, editBox.width, editBox.height, bed.width_inches, bed.height_inches)) {
       editError = 'Would go outside the bed'
     } else if (
       placements.some(
         p =>
           p.id !== selectedId &&
           shapesOverlap(
-            editXNum, editYNum, editWNum, editHNum, editShape,
+            editBox.x, editBox.y, editBox.width, editBox.height, editBox.shape,
             p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
           ),
       )
@@ -113,7 +107,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       editError = 'Would overlap another plant'
     }
   }
-  const canSaveEdit = !!selected && editDimsValid && !editError && !busy
+  const canSaveEdit = !!selected && editBox !== null && !editError && !busy
 
   const addWNum = Number(addWidth)
   const addHNum = Number(addHeight)
@@ -140,17 +134,16 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     if (busy) return
     setAddClick(null)
     if (selectedId === id) {
-      setSelectedId(null)
+      dispatch({ type: 'clear' })
       return
     }
     const p = placements.find(pl => pl.id === id)
     if (!p) return
-    setEditX(String(p.x_inches))
-    setEditY(String(p.y_inches))
-    setEditW(String(p.width_inches))
-    setEditH(String(p.height_inches))
-    setEditShape(p.shape)
-    setSelectedId(id)
+    dispatch({
+      type: 'select',
+      target: id,
+      box: { x: p.x_inches, y: p.y_inches, width: p.width_inches, height: p.height_inches, shape: p.shape },
+    })
   }
 
   function handleCanvasClick(e: MouseEvent<SVGSVGElement>) {
@@ -162,7 +155,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     const scaleY = svgHeight / rect.height
     const px = (e.clientX - rect.left) * scaleX
     const py = (e.clientY - rect.top) * scaleY
-    setSelectedId(null)
+    dispatch({ type: 'clear' })
     setAddClick({ x: px / SCALE, y: py / SCALE })
   }
 
@@ -182,10 +175,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     try {
       const updated = await updatePlacement(bed.id, id, { x_inches: x, y_inches: y })
       setPlacements(ps => ps.map(p => (p.id === id ? updated : p)))
-      if (selectedIdRef.current === id) {
-        setEditX(String(updated.x_inches))
-        setEditY(String(updated.y_inches))
-      }
+      dispatch({ type: 'applyBoxIfTarget', target: id, box: { x: updated.x_inches, y: updated.y_inches } })
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to move plant.')
     } finally {
@@ -220,8 +210,8 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
               return
             }
             const edit = latestEditRef.current
-            const useEdit =
-              selectedIdRef.current === id && Number.isFinite(edit.x) && Number.isFinite(edit.y) && edit.width > 0 && edit.height > 0
+            // edit is non-null only when the staged fields parse as a valid box
+            const useEdit = selectedIdRef.current === id && edit != null
             start = useEdit
               ? { x: edit.x, y: edit.y, width: edit.width, height: edit.height, shape: edit.shape }
               : { x: cur.x_inches, y: cur.y_inches, width: cur.width_inches, height: cur.height_inches, shape: cur.shape }
@@ -283,12 +273,18 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
   const { handleRefs } = useResizeGesture({
-    activeKey: selectedId != null && editDimsValid ? selectedId : null,
+    activeKey: selectedId != null && editBox ? selectedId : null,
     pxPerInch: SCALE,
     minSize: RESIZE_MIN_SIZE,
     getScale: computeScale,
-    getStartBox: () => ({ x: editXNum, y: editYNum, width: editWNum, height: editHNum }),
+    // getStartBox and isAllowed only run while the handles exist, i.e. while
+    // editBox is non-null; the null branches are unreachable fallbacks.
+    getStartBox: () =>
+      editBox
+        ? { x: editBox.x, y: editBox.y, width: editBox.width, height: editBox.height }
+        : { x: 0, y: 0, width: 0, height: 0 },
     isAllowed: box => {
+      if (!editBox) return false
       if (!fitsWithinBounds(box.x, box.y, box.width, box.height, bed.width_inches, bed.height_inches)) {
         return false
       }
@@ -296,34 +292,32 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
         p =>
           p.id !== selectedId &&
           shapesOverlap(
-            box.x, box.y, box.width, box.height, editShape,
+            box.x, box.y, box.width, box.height, editBox.shape,
             p.x_inches, p.y_inches, p.width_inches, p.height_inches, p.shape,
           ),
       )
       return !overlaps
     },
     onResize: box => {
-      setEditX(String(box.x))
-      setEditY(String(box.y))
-      setEditW(String(box.width))
-      setEditH(String(box.height))
+      dispatch({ type: 'applyBox', box: { x: box.x, y: box.y, width: box.width, height: box.height } })
     },
   })
 
   async function handleSaveEdit() {
-    if (selectedId == null || !canSaveEdit) return
+    // canSaveEdit implies editBox is non-null; the extra check narrows the type.
+    if (selectedId == null || !canSaveEdit || !editBox) return
     setBusy(true)
     setError(null)
     try {
       const updated = await updatePlacement(bed.id, selectedId, {
-        x_inches: editXNum,
-        y_inches: editYNum,
-        width_inches: editWNum,
-        height_inches: editHNum,
-        shape: editShape,
+        x_inches: editBox.x,
+        y_inches: editBox.y,
+        width_inches: editBox.width,
+        height_inches: editBox.height,
+        shape: editBox.shape,
       })
       setPlacements(ps => ps.map(p => (p.id === selectedId ? updated : p)))
-      setSelectedId(null)
+      dispatch({ type: 'clear' })
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to update plant.')
     } finally {
@@ -338,7 +332,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     try {
       await deletePlacement(bed.id, placementId)
       setPlacements(ps => ps.filter(p => p.id !== placementId))
-      if (selectedId === placementId) setSelectedId(null)
+      if (selectedId === placementId) dispatch({ type: 'clear' })
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to remove plant.')
     } finally {
@@ -485,13 +479,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
           selectedId={selectedId}
           liveDrag={liveDrag}
           busy={busy}
-          editXNum={editXNum}
-          editYNum={editYNum}
-          editWNum={editWNum}
-          editHNum={editHNum}
-          editShape={editShape}
-          editDimsValid={editDimsValid}
-          showHandles={!!selected && editDimsValid}
+          editBox={selected ? editBox : null}
           handleRefs={handleRefs}
           registerNode={registerNode}
           onPlacementClick={handlePlacementClick}
@@ -520,21 +508,21 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       {selected && (
         <PlacementEditPanel
           plantName={selected.plant_name}
-          editX={editX}
-          editY={editY}
-          editW={editW}
-          editH={editH}
-          editShape={editShape}
+          editX={edit ? edit.fields.x : ''}
+          editY={edit ? edit.fields.y : ''}
+          editW={edit ? edit.fields.width : ''}
+          editH={edit ? edit.fields.height : ''}
+          editShape={edit ? edit.fields.shape : 'rectangle'}
           busy={busy}
           canSave={canSaveEdit}
           editError={editError}
-          onXChange={setEditX}
-          onYChange={setEditY}
-          onWChange={setEditW}
-          onHChange={setEditH}
-          onShapeChange={setEditShape}
+          onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
+          onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
+          onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
+          onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
+          onShapeChange={shape => dispatch({ type: 'setShape', shape })}
           onSave={handleSaveEdit}
-          onCancel={() => setSelectedId(null)}
+          onCancel={() => dispatch({ type: 'clear' })}
           onRemove={() => handleRemove(selected.id)}
         />
       )}

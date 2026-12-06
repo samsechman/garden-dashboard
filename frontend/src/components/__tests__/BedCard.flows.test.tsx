@@ -230,6 +230,75 @@ describe('BedCard flows', () => {
       )
       expect(updatePlacement).not.toHaveBeenCalled()
     })
+
+    it('dragging the selected plant updates its X/Y inputs to the saved position and keeps it selected', async () => {
+      const user = userEvent.setup()
+      vi.mocked(updatePlacement).mockResolvedValue({ ...BASIL, x_inches: 13.31, y_inches: 10.63 })
+      renderCard()
+      await user.click(plantG('Basil'))
+      expectDims(10, 10, 6, 4)
+      const drag = liveOn(plantG('Basil')).listeners
+
+      // Same numbers as the persist test above: the drag starts from the (unchanged)
+      // edit box 10, 10 and drops at x 13.31, y 10.63 (rounded to 2 decimals).
+      act(() => {
+        drag.start()
+        drag.move({ dx: 13.234, dy: 2.5 })
+        drag.end!()
+      })
+
+      expect(updatePlacement).toHaveBeenCalledTimes(1)
+      expect(updatePlacement).toHaveBeenCalledWith(1, 7, { x_inches: 13.31, y_inches: 10.63 })
+      // After the save resolves, the panel's X/Y come from the server copy; W/H unchanged.
+      await waitFor(() => expect(input('X (inches)')).toHaveValue(13.31))
+      expectDims(13.31, 10.63, 6, 4)
+      expect(screen.getByText('Edit Basil')).toBeInTheDocument()
+    })
+
+    it('a drag of the selected plant is judged against its edited (unsaved) box', async () => {
+      const user = userEvent.setup()
+      renderCard()
+      await user.click(plantG('Basil'))
+
+      // Width 21: rect 10..31 x 10..14; nearest point to Mint's center (33, 13) is
+      // (31, 13), 2 in away < 3, so the edited box already overlaps Mint.
+      await setField(user, 'Width (inches)', '21')
+      expect(screen.getByText('Would overlap another plant')).toBeInTheDocument()
+
+      // dx 8 px = +2 in -> x 12. With the saved width 6 (12..18) that spot would be
+      // clear; with the edited width 21 (12..33) it contains Mint's center: invalid.
+      const drag = liveOn(plantG('Basil')).listeners
+      act(() => {
+        drag.start()
+        drag.move({ dx: 8, dy: 0 })
+        drag.end!()
+      })
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        "Can't drop there — it would overlap another plant or leave the bed.",
+      )
+      expect(updatePlacement).not.toHaveBeenCalled()
+    })
+  })
+
+  it('reselecting a plant reloads its saved values, discarding unsaved edits', async () => {
+    const user = userEvent.setup()
+    renderCard()
+
+    await user.click(plantG('Basil'))
+    await setField(user, 'Width (inches)', '9')
+    expectDims(10, 10, 9, 4)
+
+    // Switching to Mint without saving loads Mint's saved box.
+    await user.click(plantG('Mint'))
+    expect(screen.getByText('Edit Mint')).toBeInTheDocument()
+    expectDims(30, 10, 6, 6)
+
+    // Back to Basil: its saved width 6, not the edited 9.
+    await user.click(plantG('Basil'))
+    expect(screen.getByText('Edit Basil')).toBeInTheDocument()
+    expectDims(10, 10, 6, 4)
+    expect(updatePlacement).not.toHaveBeenCalled()
   })
 
   describe('resize via the corner handles (fake interact)', () => {
