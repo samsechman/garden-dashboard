@@ -291,7 +291,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
   const { handleRefs } = useResizeGesture({
-    activeKey: selectedId,
+    activeKey: selectedId != null && editDimsValid ? selectedId : null,
     pxPerInch: SCALE,
     minSize: RESIZE_MIN_SIZE,
     getScale: computeScale,

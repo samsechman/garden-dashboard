@@ -300,7 +300,7 @@ export default function GardenMapPage({ onLogout }: Props) {
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
   const { handleRefs } = useResizeGesture({
-    activeKey: selected ? `${selected.type}:${selected.id}` : null,
+    activeKey: selected && editDimsValid ? `${selected.type}:${selected.id}` : null,
     pxPerInch: SCALE,
     minSize: RESIZE_MIN_SIZE,
     getScale: computeScale,
