@@ -11,18 +11,16 @@ import {
   type Plant,
 } from '../api/garden'
 import { ApiError } from '../api/client'
-import { fitsWithinBounds, shapesOverlap, type Shape, type ResizeCorner } from '../lib/geometry'
-import {
-  HANDLE_CURSORS,
-  HANDLE_SIZE,
-  RESIZE_MIN_SIZE,
-  svgScale,
-  handleAnchor,
-} from '../lib/resize'
+import { fitsWithinBounds, shapesOverlap, type Shape } from '../lib/geometry'
+import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
 import { todayISO } from '../lib/dates'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
+import BedHeader from './bed/BedHeader'
+import BedCanvas from './bed/BedCanvas'
+import PlacementEditPanel from './bed/PlacementEditPanel'
+import AddPlantPanel from './bed/AddPlantPanel'
 
 interface Props {
   bed: BedWithPlacements
@@ -32,15 +30,6 @@ interface Props {
 }
 
 const SCALE = 4 // pixels per inch
-
-const PALETTE = [
-  '#4CAF50', '#2196F3', '#FF9800', '#9C27B0',
-  '#F44336', '#009688', '#795548', '#607D8B',
-]
-
-function colorFor(id: number): string {
-  return PALETTE[id % PALETTE.length]
-}
 
 export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const [placements, setPlacements] = useState<Placement[]>(bed.placements)
@@ -436,42 +425,31 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     }
   }
 
+  // Ref callback for each placement's <g>, so interact.js can attach to it.
+  function registerNode(id: number, el: SVGGElement | null) {
+    if (el) nodeRefs.current.set(id, el)
+    else nodeRefs.current.delete(id)
+  }
+
+  function handlePlacementClick(id: number) {
+    if (justDraggedRef.current) return
+    handleSelectPlacement(id)
+  }
+
   return (
     <section className="card">
       {/* ── Bed header ─────────────────────────────────────────────── */}
-      <div className="bed-header">
-        {editingName ? (
-          <input
-            ref={nameInputRef}
-            className="bed-name-input"
-            value={nameValue}
-            onChange={e => setNameValue(e.target.value)}
-            onBlur={commitNameEdit}
-            onKeyDown={handleNameKey}
-            maxLength={200}
-            disabled={busy}
-            aria-label="Bed name"
-          />
-        ) : (
-          <span
-            className="bed-name"
-            onClick={startNameEdit}
-            role="button"
-            tabIndex={0}
-            onKeyDown={e => e.key === 'Enter' && startNameEdit()}
-            title="Click to rename"
-          >
-            {nameValue}
-          </span>
-        )}
-        <button
-          className="btn-danger-ghost"
-          onClick={handleDelete}
-          disabled={busy}
-        >
-          Delete bed
-        </button>
-      </div>
+      <BedHeader
+        editingName={editingName}
+        nameValue={nameValue}
+        busy={busy}
+        nameInputRef={nameInputRef}
+        onNameChange={setNameValue}
+        onNameBlur={commitNameEdit}
+        onNameKeyDown={handleNameKey}
+        onStartEdit={startNameEdit}
+        onDelete={handleDelete}
+      />
 
       {/* ── Error banner ───────────────────────────────────────────── */}
       {error && (
@@ -490,136 +468,29 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
 
       {/* ── Canvas ─────────────────────────────────────────────────── */}
       <div className="bed-canvas-scroll">
-        <svg
-          ref={svgRef}
-          width={svgWidth}
-          height={svgHeight}
-          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="bed-canvas"
-          onClick={handleCanvasClick}
-          role="img"
-          aria-label={`${nameValue} planting layout, ${bed.width_inches} by ${bed.height_inches} inches`}
-        >
-          <rect
-            x={0}
-            y={0}
-            width={svgWidth}
-            height={svgHeight}
-            fill="var(--gray-50)"
-            stroke="var(--gray-600)"
-            strokeWidth={2}
-          />
-          {placements.map(p => {
-            const isSelected = p.id === selectedId
-            // While selected, render from the live edit state (so drag/resize and
-            // the number inputs track in real time); otherwise from server state.
-            const useEditValues = isSelected && editDimsValid
-            const live = liveDrag && liveDrag.id === p.id ? liveDrag : null
-            const invalidDrop = !!live && !live.valid
-            const xInches = live ? live.x : useEditValues ? editXNum : p.x_inches
-            const yInches = live ? live.y : useEditValues ? editYNum : p.y_inches
-            const widthInches = useEditValues ? editWNum : p.width_inches
-            const heightInches = useEditValues ? editHNum : p.height_inches
-            const shapeToRender = useEditValues ? editShape : p.shape
-            const x = xInches * SCALE
-            const y = yInches * SCALE
-            const w = widthInches * SCALE
-            const h = heightInches * SCALE
-            const cx = x + w / 2
-            const cy = y + h / 2
-            const color = colorFor(p.id)
-            return (
-              <g
-                key={p.id}
-                ref={el => {
-                  if (el) nodeRefs.current.set(p.id, el)
-                  else nodeRefs.current.delete(p.id)
-                }}
-                onClick={e => {
-                  e.stopPropagation()
-                  if (justDraggedRef.current) return
-                  handleSelectPlacement(p.id)
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.stopPropagation()
-                    handleSelectPlacement(p.id)
-                  }
-                }}
-                aria-label={`${p.plant_name}, planted ${p.planted_date}`}
-                style={{ cursor: busy ? 'default' : live ? 'grabbing' : 'grab', touchAction: 'none' }}
-              >
-                {(w < 24 || h < 24) && (
-                  // Invisible larger hit area so tiny plants are easy to grab
-                  <rect
-                    x={cx - Math.max(w, 24) / 2}
-                    y={cy - Math.max(h, 24) / 2}
-                    width={Math.max(w, 24)}
-                    height={Math.max(h, 24)}
-                    fill="transparent"
-                  />
-                )}
-                {shapeToRender === 'circle' ? (
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={(w + h) / 4}
-                    fill={color}
-                    fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
-                    stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
-                    strokeWidth={2}
-                  />
-                ) : (
-                  <rect
-                    x={x}
-                    y={y}
-                    width={w}
-                    height={h}
-                    fill={color}
-                    fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
-                    stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
-                    strokeWidth={2}
-                  />
-                )}
-                <text
-                  x={cx}
-                  y={cy}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  fontSize={10}
-                  fill="#fff"
-                  pointerEvents="none"
-                >
-                  {p.plant_name}
-                </text>
-              </g>
-            )
-          })}
-          {selected &&
-            editDimsValid &&
-            (['tl', 'tr', 'bl', 'br'] as ResizeCorner[]).map(corner => {
-              const { x: hx, y: hy } = handleAnchor(
-                corner, { x: editXNum, y: editYNum, width: editWNum, height: editHNum }, SCALE,
-              )
-              return (
-                <rect
-                  key={corner}
-                  ref={handleRefs[corner]}
-                  x={hx - HANDLE_SIZE / 2}
-                  y={hy - HANDLE_SIZE / 2}
-                  width={HANDLE_SIZE}
-                  height={HANDLE_SIZE}
-                  fill="#fff"
-                  stroke="var(--gray-800)"
-                  strokeWidth={1.5}
-                  style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
-                  onClick={e => e.stopPropagation()}
-                />
-              )
-            })}
-        </svg>
+        <BedCanvas
+          svgRef={svgRef}
+          svgWidth={svgWidth}
+          svgHeight={svgHeight}
+          pxPerInch={SCALE}
+          ariaLabel={`${nameValue} planting layout, ${bed.width_inches} by ${bed.height_inches} inches`}
+          onCanvasClick={handleCanvasClick}
+          placements={placements}
+          selectedId={selectedId}
+          liveDrag={liveDrag}
+          busy={busy}
+          editXNum={editXNum}
+          editYNum={editYNum}
+          editWNum={editWNum}
+          editHNum={editHNum}
+          editShape={editShape}
+          editDimsValid={editDimsValid}
+          showHandles={!!selected && editDimsValid}
+          handleRefs={handleRefs}
+          registerNode={registerNode}
+          onPlacementClick={handlePlacementClick}
+          onPlacementSelect={handleSelectPlacement}
+        />
       </div>
 
       {/* ── Moisture widget ────────────────────────────────────────── */}
@@ -641,174 +512,49 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
 
       {/* ── Edit-placement panel ───────────────────────────────────── */}
       {selected && (
-        <div className="add-plant-panel">
-          <p className="add-plant-panel-title">Edit {selected.plant_name}</p>
-          <div className="add-plant-row">
-            <label className="field">
-              <span>X (inches)</span>
-              <input
-                type="number"
-                value={editX}
-                onChange={e => setEditX(e.target.value)}
-                min={0}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Y (inches)</span>
-              <input
-                type="number"
-                value={editY}
-                onChange={e => setEditY(e.target.value)}
-                min={0}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Width (inches)</span>
-              <input
-                type="number"
-                value={editW}
-                onChange={e => setEditW(e.target.value)}
-                min={0.01}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Height (inches)</span>
-              <input
-                type="number"
-                value={editH}
-                onChange={e => setEditH(e.target.value)}
-                min={0.01}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Shape</span>
-              <select
-                value={editShape}
-                onChange={e => setEditShape(e.target.value as Shape)}
-                disabled={busy}
-              >
-                <option value="rectangle">Rectangle</option>
-                <option value="circle">Circle</option>
-              </select>
-            </label>
-            <button className="btn-primary" onClick={handleSaveEdit} disabled={!canSaveEdit}>
-              {busy ? 'Saving…' : 'Save'}
-            </button>
-            <button
-              className="btn-ghost"
-              onClick={() => setSelectedId(null)}
-              disabled={busy}
-              style={{ color: 'var(--gray-600)' }}
-            >
-              Cancel
-            </button>
-            <button
-              className="btn-danger-ghost"
-              onClick={() => handleRemove(selected.id)}
-              disabled={busy}
-            >
-              Remove plant
-            </button>
-          </div>
-          {editError && (
-            <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-              {editError}
-            </p>
-          )}
-        </div>
+        <PlacementEditPanel
+          plantName={selected.plant_name}
+          editX={editX}
+          editY={editY}
+          editW={editW}
+          editH={editH}
+          editShape={editShape}
+          busy={busy}
+          canSave={canSaveEdit}
+          editError={editError}
+          onXChange={setEditX}
+          onYChange={setEditY}
+          onWChange={setEditW}
+          onHChange={setEditH}
+          onShapeChange={setEditShape}
+          onSave={handleSaveEdit}
+          onCancel={() => setSelectedId(null)}
+          onRemove={() => handleRemove(selected.id)}
+        />
       )}
 
       {/* ── Add-plant panel ────────────────────────────────────────── */}
       {addClick && (
-        <div className="add-plant-panel">
-          <p className="add-plant-panel-title">
-            Add plant — {addClick.x.toFixed(1)}&quot;, {addClick.y.toFixed(1)}&quot;
-          </p>
-          <div className="add-plant-row">
-            <label className="field">
-              <span>Plant</span>
-              <select
-                value={addPlantId}
-                onChange={e => setAddPlantId(e.target.value)}
-                disabled={busy}
-                autoFocus
-              >
-                <option value="">— choose —</option>
-                {plants.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>Width (inches)</span>
-              <input
-                type="number"
-                value={addWidth}
-                onChange={e => setAddWidth(e.target.value)}
-                min={0.01}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Height (inches)</span>
-              <input
-                type="number"
-                value={addHeight}
-                onChange={e => setAddHeight(e.target.value)}
-                min={0.01}
-                step="any"
-                disabled={busy}
-              />
-            </label>
-            <label className="field">
-              <span>Shape</span>
-              <select
-                value={addShape}
-                onChange={e => setAddShape(e.target.value as Shape)}
-                disabled={busy}
-              >
-                <option value="rectangle">Rectangle</option>
-                <option value="circle">Circle</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>Planted</span>
-              <input
-                type="date"
-                value={addDate}
-                onChange={e => setAddDate(e.target.value)}
-                disabled={busy}
-              />
-            </label>
-            <button className="btn-primary" onClick={handleAdd} disabled={!canAdd}>
-              {busy ? 'Adding…' : 'Add Plant'}
-            </button>
-            <button
-              className="btn-ghost"
-              onClick={resetAddForm}
-              disabled={busy}
-              style={{ color: 'var(--gray-600)' }}
-            >
-              Cancel
-            </button>
-          </div>
-          {addError && (
-            <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
-              {addError}
-            </p>
-          )}
-        </div>
+        <AddPlantPanel
+          x={addClick.x}
+          y={addClick.y}
+          plants={plants}
+          plantId={addPlantId}
+          width={addWidth}
+          height={addHeight}
+          shape={addShape}
+          date={addDate}
+          busy={busy}
+          canAdd={canAdd}
+          addError={addError}
+          onPlantIdChange={setAddPlantId}
+          onWidthChange={setAddWidth}
+          onHeightChange={setAddHeight}
+          onShapeChange={setAddShape}
+          onDateChange={setAddDate}
+          onAdd={handleAdd}
+          onCancel={resetAddForm}
+        />
       )}
 
       <p className="hint">
