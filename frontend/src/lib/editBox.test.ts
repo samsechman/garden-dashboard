@@ -69,10 +69,21 @@ describe('parseEditBox', () => {
     expect(parseEditBox(fields({ y: '-Infinity' }))).toBeNull()
   })
 
-  it('current behavior: a blank x or y parses as 0 and is valid', () => {
-    expect(parseEditBox(fields({ x: '' }))).toEqual({ x: 0, y: 20, width: 6, height: 4, shape: 'rectangle' })
-    expect(parseEditBox(fields({ y: '' }))).toEqual({ x: 10, y: 0, width: 6, height: 4, shape: 'rectangle' })
-    expect(parseEditBox(fields({ x: ' ', y: '' }))).toEqual({ x: 0, y: 0, width: 6, height: 4, shape: 'rectangle' })
+  it('returns null for a blank or whitespace-only x or y', () => {
+    expect(parseEditBox(fields({ x: '' }))).toBeNull()
+    expect(parseEditBox(fields({ y: '' }))).toBeNull()
+    expect(parseEditBox(fields({ x: ' ' }))).toBeNull()
+    expect(parseEditBox(fields({ y: ' ' }))).toBeNull()
+    expect(parseEditBox(fields({ x: '\t \n' }))).toBeNull()
+    expect(parseEditBox(fields({ y: '\t \n' }))).toBeNull()
+    expect(parseEditBox(fields({ x: ' ', y: '' }))).toBeNull()
+  })
+
+  it('still accepts "0" and " 0 " for x and y', () => {
+    expect(parseEditBox(fields({ x: '0' }))).toEqual({ x: 0, y: 20, width: 6, height: 4, shape: 'rectangle' })
+    expect(parseEditBox(fields({ y: '0' }))).toEqual({ x: 10, y: 0, width: 6, height: 4, shape: 'rectangle' })
+    expect(parseEditBox(fields({ x: ' 0 ' }))).toEqual({ x: 0, y: 20, width: 6, height: 4, shape: 'rectangle' })
+    expect(parseEditBox(fields({ y: ' 0 ' }))).toEqual({ x: 10, y: 0, width: 6, height: 4, shape: 'rectangle' })
   })
 })
 

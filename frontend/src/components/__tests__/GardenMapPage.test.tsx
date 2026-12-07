@@ -491,28 +491,6 @@ describe('GardenMapPage', () => {
   })
 
   describe('current behavior', () => {
-    // CURRENT BEHAVIOR, possibly a bug: Number('') is 0, so a cleared X still
-    // counts as valid; the bed renders at x = 0 and Save sends x_inches 0.
-    it('clearing X renders the shape at x = 0 and Save sends x_inches 0', async () => {
-      const user = userEvent.setup()
-      vi.mocked(updateBed).mockResolvedValue({ ...BED_A, x_inches: 0 })
-      await renderLoaded()
-
-      await user.click(shape('Bed Bed A'))
-      await user.clear(input('X (inches)'))
-      expect(input('X (inches)')).toHaveValue(null)
-      expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '0')
-      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
-
-      await user.click(screen.getByRole('button', { name: 'Save' }))
-      expect(updateBed).toHaveBeenCalledWith(1, {
-        x_inches: 0,
-        y_inches: 10,
-        width_inches: 48,
-        height_inches: 24,
-      })
-    })
-
     // CURRENT BEHAVIOR, possibly a bug: after a failed load the (empty) map
     // still renders and can be clicked to start adding shapes.
     it('still renders the map after a failed load', async () => {
@@ -527,6 +505,68 @@ describe('GardenMapPage', () => {
       expect(screen.queryByRole('button', { name: /^Bed / })).not.toBeInTheDocument()
       fireEvent.click(background(), { clientX: 400, clientY: 300 })
       expect(screen.getByRole('button', { name: 'Add Bed here' })).toBeInTheDocument()
+    })
+  })
+
+  describe('a blank X is invalid', () => {
+    const handleCount = () => document.querySelectorAll('svg.bed-canvas > rect[width="8"]').length
+
+    it('clearing X draws the shape at its saved position, removes the handles and disables Save; retyping restores them', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+
+      await user.click(shape('Bed Bed A'))
+      expect(handleCount()).toBe(4)
+      await user.clear(input('X (inches)'))
+      expect(input('X (inches)')).toHaveValue(null)
+
+      // Saved Bed A at 2 px/in: x 10 * 2 = 20, y 10 * 2 = 20.
+      expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '20')
+      expect(drawnRect('Bed Bed A')).toHaveAttribute('y', '20')
+      expect(handleCount()).toBe(0)
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(updateBed).not.toHaveBeenCalled()
+
+      // X 30: 30..78 x 10..34, clear of Bed B (from 100). Drawn at 30 * 2 = 60.
+      await user.type(input('X (inches)'), '30')
+      expect(handleCount()).toBe(4)
+      expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '60')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    })
+
+    it('after clearing X, a drag-move attempt leaves X/Y unchanged', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+      await user.click(shape('Bed Bed A'))
+      await user.clear(input('X (inches)'))
+      const drag = liveOn(shape('Bed Bed A')).listeners
+
+      // dx 20 px, dy 10 px would be +10 in, +5 in on a valid box.
+      act(() => {
+        drag.start()
+        drag.move({ dx: 20, dy: 10 })
+      })
+      expect(input('X (inches)')).toHaveValue(null)
+      expect(input('Y (inches)')).toHaveValue(10)
+      expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '20')
+    })
+
+    it('after retyping X, resizing via a handle works without reselecting', async () => {
+      const user = userEvent.setup()
+      await renderLoaded()
+      await user.click(shape('Bed Bed A'))
+      await user.clear(input('X (inches)'))
+      await user.type(input('X (inches)'), '30')
+      const { br } = handleListeners()
+
+      // dx 10 px, dy 6 px at 2 px/in -> +5 in, +3 in: width 53, height 27 at (30, 10).
+      // 30..83 x 10..37 is clear of Bed B (from x 100).
+      act(() => {
+        br.start()
+        br.move({ dx: 10, dy: 6 })
+      })
+      expectDims(30, 10, 53, 27)
     })
   })
 

@@ -27,11 +27,13 @@ export function fieldsFromBox(b: ParsedEdit): EditFields {
 /**
  * The numeric box for the edit fields, or null if they are not a valid box.
  *
- * CURRENT BEHAVIOR (kept from the components; a later commit will change it):
- * Number('') is 0, so a blank x or y parses as 0 and counts as valid. Blank
- * width or height is 0, which is invalid.
+ * x and y must be finite numbers, and a blank or whitespace-only x or y is
+ * invalid (Number('') would otherwise read it as 0). Width and height must be
+ * finite and > 0, so a blank one (0) is invalid too. Surrounding whitespace
+ * is ignored, so " 0 " is a valid x or y.
  */
 export function parseEditBox(f: EditFields): ParsedEdit | null {
+  if (f.x.trim() === '' || f.y.trim() === '') return null
   const x = Number(f.x)
   const y = Number(f.y)
   const width = Number(f.width)

@@ -687,3 +687,57 @@ describe('BedCard drag-to-move: gating, threshold, click swallow, listeners (fak
     expect(updatePlacement).not.toHaveBeenCalled()
   })
 })
+
+describe('BedCard: a blank X or Y is invalid', () => {
+  const handleCount = () => document.querySelectorAll('svg.bed-canvas > rect[width="8"]').length
+  const basilRect = () => plantG('Basil').querySelector('rect:last-of-type')!
+
+  it('clearing X and then Y draws the plant at its saved position, removes the handles and disables Save', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await user.click(plantG('Basil'))
+    expect(handleCount()).toBe(4)
+
+    // Saved Basil at 4 px/in: x 10 * 4 = 40, y 10 * 4 = 40.
+    await user.clear(input('X (inches)'))
+    expect(handleCount()).toBe(0)
+    expect(basilRect()).toHaveAttribute('x', '40')
+    expect(basilRect()).toHaveAttribute('y', '40')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    await user.clear(input('Y (inches)'))
+    expect(handleCount()).toBe(0)
+    expect(basilRect()).toHaveAttribute('x', '40')
+    expect(basilRect()).toHaveAttribute('y', '40')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(updatePlacement).not.toHaveBeenCalled()
+  })
+
+  it('retyping X and Y brings the handles back, enables Save, and resizing works', async () => {
+    const user = userEvent.setup()
+    renderCard()
+    await user.click(plantG('Basil'))
+    await user.clear(input('X (inches)'))
+    await user.clear(input('Y (inches)'))
+    expect(handleCount()).toBe(0)
+
+    // X 12, Y 20: 12..18 x 20..24, inside the bed and far from Mint (center (33, 13)).
+    await user.type(input('X (inches)'), '12')
+    expect(handleCount()).toBe(0) // Y is still blank
+    await user.type(input('Y (inches)'), '20')
+    expect(handleCount()).toBe(4)
+    expect(basilRect()).toHaveAttribute('x', '48') // 12 * 4
+    expect(basilRect()).toHaveAttribute('y', '80') // 20 * 4
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+
+    // br: dx 8 px, dy 4 px at 4 px/in -> +2 in, +1 in: width 8, height 5 at (12, 20).
+    // 12..20 x 20..25 stays inside the 48 x 36 bed and clear of Mint.
+    const { br } = handleListeners()
+    act(() => {
+      br.start()
+      br.move({ dx: 8, dy: 4 })
+    })
+    expectDims(12, 20, 8, 5)
+  })
+})
