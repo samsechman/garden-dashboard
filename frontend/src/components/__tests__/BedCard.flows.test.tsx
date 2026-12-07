@@ -497,3 +497,193 @@ describe('BedCard flows', () => {
     })
   })
 })
+
+describe('BedCard drag-to-move: gating, threshold, click swallow, listeners (fake interact)', () => {
+  // Drawn shapes at 4 px/in: Basil's <rect> is the last one in its <g> (the first is
+  // the invisible hit area, since Basil is only 16 px tall); Mint is a <circle>.
+  const basilRect = () => plantG('Basil').querySelector('rect:last-of-type')!
+  const mintCircle = () => plantG('Mint').querySelector('circle')!
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('while a drop is being saved, a second drag does nothing', async () => {
+    let resolve!: (p: Placement) => void
+    vi.mocked(updatePlacement).mockReturnValue(new Promise<Placement>(r => (resolve = r)))
+    renderCard()
+
+    // Basil dx 8 px = +2 in -> x 12: 12..18 x 10..14, clear of Mint. Saving starts (busy).
+    const basil = liveOn(plantG('Basil')).listeners
+    act(() => {
+      basil.start()
+      basil.move({ dx: 8, dy: 0 })
+      basil.end!()
+    })
+    expect(updatePlacement).toHaveBeenCalledTimes(1)
+
+    // Mint dx -8 px = -2 in -> x 28 would be a valid spot; drawn it would be cx (28 + 3) * 4 = 124.
+    const mint = liveOn(plantG('Mint')).listeners
+    act(() => {
+      mint.start()
+      mint.move({ dx: -8, dy: 0 })
+    })
+    expect(mintCircle()).toHaveAttribute('cx', '132') // (30 + 3) * 4: not following the pointer
+    act(() => {
+      mint.end!()
+    })
+    expect(updatePlacement).toHaveBeenCalledTimes(1)
+
+    // Mint dx -80 px = -20 in -> x 10 would sit on Basil (invalid): still no red outline, no error.
+    act(() => {
+      mint.start()
+      mint.move({ dx: -80, dy: 0 })
+    })
+    expect(mintCircle()).toHaveAttribute('cx', '132')
+    expect(document.querySelector('[stroke="#d32f2f"]')).toBeNull()
+    act(() => {
+      mint.end!()
+    })
+    expect(updatePlacement).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await act(async () => resolve({ ...BASIL, x_inches: 12 }))
+    expect(updatePlacement).toHaveBeenCalledTimes(1)
+  })
+
+  it('a drop counts only after more than 3 px of movement; start + end alone does nothing', async () => {
+    vi.mocked(updatePlacement).mockResolvedValue({ ...BASIL, x_inches: 11 })
+    renderCard()
+    const drag = liveOn(plantG('Basil')).listeners
+
+    // No move at all.
+    act(() => {
+      drag.start()
+      drag.end!()
+    })
+    expect(updatePlacement).not.toHaveBeenCalled()
+
+    // 2 px: hypot(2, 0) = 2 <= 3, not a drag (x would be 10 + 2 / 4 = 10.5). Snaps back.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 2, dy: 0 })
+    })
+    expect(basilRect()).toHaveAttribute('x', '42') // 10.5 * 4 while dragging
+    act(() => {
+      drag.end!()
+    })
+    expect(basilRect()).toHaveAttribute('x', '40')
+
+    // Exactly 3 px: hypot(3, 0) = 3, still not > 3.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 3, dy: 0 })
+      drag.end!()
+    })
+    expect(updatePlacement).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // 4 px: hypot(4, 0) = 4 > 3. x = 10 + 4 / 4 = 11, y 10: 11..17 x 10..14, valid.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 4, dy: 0 })
+      drag.end!()
+    })
+    expect(updatePlacement).toHaveBeenCalledTimes(1)
+    expect(updatePlacement).toHaveBeenCalledWith(1, 7, { x_inches: 11, y_inches: 10 })
+    await waitFor(() => expect(basilRect()).toHaveAttribute('x', '44'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('swallows the click on the dragged plant for 100 ms after a drag', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    renderCard()
+    const drag = liveOn(plantG('Basil')).listeners
+
+    // dx 80 px = +20 in -> x 30, onto Mint: a real drag (80 > 3 px) whose drop is
+    // rejected, so nothing is saved and the card is not busy afterwards.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 80, dy: 0 })
+      drag.end!()
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent("Can't drop there")
+
+    fireEvent.click(plantG('Basil'))
+    expect(screen.queryByText('Edit Basil')).not.toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(99)
+    })
+    fireEvent.click(plantG('Basil'))
+    expect(screen.queryByText('Edit Basil')).not.toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    fireEvent.click(plantG('Basil'))
+    expect(screen.getByText('Edit Basil')).toBeInTheDocument()
+  })
+
+  it('a plant added after mount gets a drag listener; a removed plant\'s listener is unset', async () => {
+    const user = userEvent.setup()
+    vi.mocked(createPlacement).mockResolvedValue({
+      ...placement(9, 'Basil', 25, 20, 4, 4, 'rectangle'), plant_id: 3, planted_date: '2026-06-01',
+    })
+    vi.mocked(deletePlacement).mockResolvedValue()
+    renderCard()
+
+    // Add a 4 x 4 plant at (25, 20) (clientX 100, clientY 80 -> 25, 20 in).
+    fireEvent.click(svg(), { clientX: 100, clientY: 80 })
+    await user.selectOptions(input('Plant'), 'Basil')
+    await user.type(input('Width (inches)'), '4')
+    await user.type(input('Height (inches)'), '4')
+    fireEvent.change(input('Planted'), { target: { value: '2026-06-01' } })
+    await user.click(screen.getByRole('button', { name: 'Add Plant' }))
+    const added = await screen.findByRole('button', { name: 'Basil, planted 2026-06-01' })
+
+    // dx 4 px = +1 in -> x 26: 26..30 x 20..24, valid; drawn at 26 * 4 = 104 px.
+    const drag = liveOn(added).listeners
+    act(() => {
+      drag.start()
+      drag.move({ dx: 4, dy: 0 })
+    })
+    expect(added.querySelector('rect:last-of-type')).toHaveAttribute('x', '104')
+
+    // Remove the original Basil: its listener is unset and none is left on it.
+    const basilNode = plantG('Basil')
+    const basilAttachment = liveOn(basilNode)
+    await user.click(basilNode)
+    await user.click(screen.getByRole('button', { name: 'Remove plant' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Basil, planted 2026-05-01' })).not.toBeInTheDocument(),
+    )
+    expect(basilAttachment.unset).toHaveBeenCalledTimes(1)
+    expect(fake.attachments.filter(a => a.node === basilNode && a.unset.mock.calls.length === 0)).toHaveLength(0)
+    liveOn(plantG('Mint'))
+  })
+
+  it('an invalid drag shows the red outline before the drop, then snaps back with the error', () => {
+    renderCard()
+    const drag = liveOn(plantG('Basil')).listeners
+
+    // dx 80 px = +20 in -> x 30: rect 30..36 x 10..14 contains Mint's center (33, 13).
+    act(() => {
+      drag.start()
+      drag.move({ dx: 80, dy: 0 })
+    })
+    expect(basilRect()).toHaveAttribute('x', '120') // 30 * 4, following the pointer
+    expect(basilRect()).toHaveAttribute('stroke', '#d32f2f')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    act(() => {
+      drag.end!()
+    })
+    expect(basilRect()).toHaveAttribute('x', '40') // back at 10 * 4
+    expect(basilRect()).not.toHaveAttribute('stroke', '#d32f2f')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "Can't drop there — it would overlap another plant or leave the bed.",
+    )
+    expect(updatePlacement).not.toHaveBeenCalled()
+  })
+})

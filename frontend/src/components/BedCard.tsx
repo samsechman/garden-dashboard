@@ -1,5 +1,4 @@
-import { useState, useReducer, useRef, useEffect, type KeyboardEvent, type MouseEvent } from 'react'
-import interact from 'interactjs'
+import { useState, useReducer, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   updateBed,
   deleteBed,
@@ -14,8 +13,9 @@ import { ApiError } from '../api/client'
 import { fitsWithinBounds, shapesOverlap, type Shape } from '../lib/geometry'
 import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
+import { useMoveGesture } from '../hooks/useMoveGesture'
 import { todayISO } from '../lib/dates'
-import { editReducer, parseEditBox, type ParsedEdit } from '../lib/editBox'
+import { editReducer, parseEditBox } from '../lib/editBox'
 import FertilizerLogPanel from './FertilizerLogPanel'
 import MoistureWidget from './MoistureWidget'
 import BedHeader from './bed/BedHeader'
@@ -31,6 +31,9 @@ interface Props {
 }
 
 const SCALE = 4 // pixels per inch
+
+/** The box a plant drag starts from: the staged edit box or the saved placement. */
+type DragStart = { x: number; y: number; width: number; height: number; shape: Shape }
 
 export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const [placements, setPlacements] = useState<Placement[]>(bed.placements)
@@ -61,8 +64,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   const renameInFlightRef = useRef(false)
 
   // Drag-and-drop: every plant can be dragged directly (no need to select first).
-  // nodeRefs maps placement id -> its <g> node so interact.js can attach to each.
-  const nodeRefs = useRef(new Map<number, SVGGElement>())
+  // Set for 100 ms after a real drag so the click the browser fires next is swallowed.
   const justDraggedRef = useRef(false)
   // Live position while a drag is in flight (and while the drop is being saved)
   const [liveDrag, setLiveDrag] = useState<{ id: number; x: number; y: number; valid: boolean } | null>(null)
@@ -74,21 +76,6 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
 
   // null when nothing is selected or the staged fields are not a valid box
   const editBox = edit ? parseEditBox(edit.fields) : null
-
-  // Kept in sync on every render (via effect, not during render) so interact.js
-  // listeners set up once per selection always read the latest edit values
-  // instead of a stale closure from whenever the effect last ran.
-  const latestEditRef = useRef<ParsedEdit | null>(editBox)
-  const placementsRef = useRef(placements)
-  const busyRef = useRef(busy)
-  const selectedIdRef = useRef(selectedId)
-  const persistMoveRef = useRef<(id: number, x: number, y: number) => Promise<void>>(async () => {})
-  useEffect(() => {
-    latestEditRef.current = editBox
-    placementsRef.current = placements
-    busyRef.current = busy
-    selectedIdRef.current = selectedId
-  })
 
   let editError: string | null = null
   if (selected && editBox) {
@@ -184,90 +171,60 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
     }
   }
 
-  useEffect(() => {
-    persistMoveRef.current = persistMove
-  })
+  // A drop spot is valid if the dragged box stays inside the bed and clear of
+  // every other plant (judged with the shape the drag started with).
+  function isValidDrop(id: number, pos: { x: number; y: number }, start: DragStart) {
+    return (
+      fitsWithinBounds(pos.x, pos.y, start.width, start.height, bed.width_inches, bed.height_inches) &&
+      !placements.some(
+        other =>
+          other.id !== id &&
+          shapesOverlap(
+            pos.x, pos.y, start.width, start.height, start.shape,
+            other.x_inches, other.y_inches, other.width_inches, other.height_inches, other.shape,
+          ),
+      )
+    )
+  }
 
-  const placementIdsKey = placements.map(p => p.id).join(',')
-  useEffect(() => {
-    const interactables = placementsRef.current.map(p => {
-      const id = p.id
-      const node = nodeRefs.current.get(id)
-      if (!node) return null
-      let active = false
-      let start = { x: 0, y: 0, width: 0, height: 0, shape: 'rectangle' as Shape }
-      let delta = { dx: 0, dy: 0 }
-      let scale = { scaleX: 1, scaleY: 1 }
-      let last: { x: number; y: number; valid: boolean } | null = null
-      return interact(node).draggable({
-        listeners: {
-          start() {
-            active = !busyRef.current
-            if (!active) return
-            const cur = placementsRef.current.find(pl => pl.id === id)
-            if (!cur) {
-              active = false
-              return
-            }
-            const edit = latestEditRef.current
-            // edit is non-null only when the staged fields parse as a valid box
-            const useEdit = selectedIdRef.current === id && edit != null
-            start = useEdit
-              ? { x: edit.x, y: edit.y, width: edit.width, height: edit.height, shape: edit.shape }
-              : { x: cur.x_inches, y: cur.y_inches, width: cur.width_inches, height: cur.height_inches, shape: cur.shape }
-            delta = { dx: 0, dy: 0 }
-            scale = computeScale()
-            last = null
-          },
-          move(event: { dx: number; dy: number }) {
-            if (!active) return
-            delta.dx += event.dx
-            delta.dy += event.dy
-            const x = Math.round(((start.x + (delta.dx * scale.scaleX) / SCALE) * 100)) / 100
-            const y = Math.round(((start.y + (delta.dy * scale.scaleY) / SCALE) * 100)) / 100
-            const valid =
-              fitsWithinBounds(x, y, start.width, start.height, bed.width_inches, bed.height_inches) &&
-              !placementsRef.current.some(
-                other =>
-                  other.id !== id &&
-                  shapesOverlap(
-                    x, y, start.width, start.height, start.shape,
-                    other.x_inches, other.y_inches, other.width_inches, other.height_inches, other.shape,
-                  ),
-              )
-            last = { x, y, valid }
-            setLiveDrag({ id, x, y, valid })
-          },
-          end() {
-            if (!active) return
-            active = false
-            const moved = Math.hypot(delta.dx, delta.dy) > 3
-            if (moved) {
-              // Swallow the click the browser fires right after a drag
-              justDraggedRef.current = true
-              setTimeout(() => {
-                justDraggedRef.current = false
-              }, 100)
-            }
-            if (!moved || !last) {
-              setLiveDrag(null)
-              return
-            }
-            if (!last.valid) {
-              setLiveDrag(null)
-              setError("Can't drop there — it would overlap another plant or leave the bed.")
-              return
-            }
-            void persistMoveRef.current(id, last.x, last.y)
-          },
-        },
-      })
-    })
-    return () => {
-      interactables.forEach(i => i?.unset())
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placementIdsKey])
+  const { registerNode } = useMoveGesture<number, DragStart>({
+    keys: placements.map(p => p.id),
+    pxPerInch: SCALE,
+    getScale: computeScale,
+    snap: v => Math.round(v * 100) / 100,
+    getStart: id => {
+      if (busy) return null
+      const cur = placements.find(pl => pl.id === id)
+      if (!cur) return null
+      // editBox is non-null only when the staged fields parse as a valid box
+      return selectedId === id && editBox
+        ? { x: editBox.x, y: editBox.y, width: editBox.width, height: editBox.height, shape: editBox.shape }
+        : { x: cur.x_inches, y: cur.y_inches, width: cur.width_inches, height: cur.height_inches, shape: cur.shape }
+    },
+    onMove: (id, pos, start) => {
+      setLiveDrag({ id, x: pos.x, y: pos.y, valid: isValidDrop(id, pos, start) })
+    },
+    onEnd: (id, { pos, movedPx, start }) => {
+      const moved = movedPx > 3
+      if (moved) {
+        // Swallow the click the browser fires right after a drag
+        justDraggedRef.current = true
+        setTimeout(() => {
+          justDraggedRef.current = false
+        }, 100)
+      }
+      if (!moved || !pos) {
+        setLiveDrag(null)
+        return
+      }
+      if (!isValidDrop(id, pos, start)) {
+        setLiveDrag(null)
+        setError("Can't drop there — it would overlap another plant or leave the bed.")
+        return
+      }
+      void persistMove(id, pos.x, pos.y)
+    },
+  })
 
 
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
@@ -423,12 +380,6 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       setError(e instanceof ApiError ? e.message : 'Failed to delete bed.')
       setBusy(false)
     }
-  }
-
-  // Ref callback for each placement's <g>, so interact.js can attach to it.
-  function registerNode(id: number, el: SVGGElement | null) {
-    if (el) nodeRefs.current.set(id, el)
-    else nodeRefs.current.delete(id)
   }
 
   function handlePlacementClick(id: number) {
