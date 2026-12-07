@@ -594,3 +594,106 @@ describe('GardenMapPage', () => {
     })
   })
 })
+
+describe('GardenMapPage drag-to-move: staged values and selection (fake interact)', () => {
+  it('judges a drag with the staged width, not the saved one', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+    await user.click(shape('Bed Bed A'))
+
+    // Staged width 60: 10..70 x 10..34, still clear of Bed B (100..120 x 10..30).
+    await user.clear(input('Width (inches)'))
+    await user.type(input('Width (inches)'), '60')
+    expect(screen.queryByText(/Would overlap/)).not.toBeInTheDocument()
+    const drag = liveOn(shape('Bed Bed A')).listeners
+
+    // dx 20 px -> +10 in -> x 20: 20..80, clear.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 20, dy: 0 })
+    })
+    expectDims(20, 10, 60, 24)
+
+    // Accumulated dx 70 px -> +35 in -> x 45. Staged width 60: 45..105 overlaps
+    // Bed B (from 100), so the move is blocked. At the saved width 48 it would
+    // span 45..93 and be allowed.
+    act(() => {
+      drag.move({ dx: 50, dy: 0 })
+    })
+    expectDims(20, 10, 60, 24)
+  })
+
+  it('does nothing when the staged box is invalid (Width cleared)', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+    await user.click(shape('Bed Bed A'))
+    await user.clear(input('Width (inches)'))
+    const drag = liveOn(shape('Bed Bed A')).listeners
+
+    // Would be +10 in, +5 in if the box were valid.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 20, dy: 10 })
+    })
+    expect(input('X (inches)')).toHaveValue(10)
+    expect(input('Y (inches)')).toHaveValue(10)
+    expect(input('Width (inches)')).toHaveValue(null)
+
+    // The gesture started on an invalid box, so it stays inert for its whole
+    // length: making the box valid again mid-drag does not revive it.
+    await user.type(input('Width (inches)'), '48')
+    act(() => {
+      drag.move({ dx: 20, dy: 10 }) // accumulated 40, 20 px would be +20, +10 in
+    })
+    expectDims(10, 10, 48, 24)
+  })
+
+  it('after selecting another shape only the new shape has a live drag listener', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+
+    await user.click(shape('Bed Bed A'))
+    const nodeA = shape('Bed Bed A')
+    const first = liveOn(nodeA)
+
+    await user.click(shape('Bed Bed B'))
+    expect(first.unset).toHaveBeenCalledTimes(1)
+    expect(fake.attachments.filter(a => a.node === nodeA && a.unset.mock.calls.length === 0)).toHaveLength(0)
+    liveOn(shape('Bed Bed B'))
+    // The only live attachment on a shape <g> is Bed B's.
+    const liveShapes = fake.attachments.filter(
+      a => a.node.tagName.toLowerCase() === 'g' && a.unset.mock.calls.length === 0,
+    )
+    expect(liveShapes).toHaveLength(1)
+    expect(liveShapes[0].node).toBe(shape('Bed Bed B'))
+  })
+
+  it('checks a dragged circle with circle geometry; the rectangle version of the same move is blocked', async () => {
+    const user = userEvent.setup()
+    await renderLoaded()
+
+    // Barrel (20 x 20 at 60, 100) dragged by dx -8 px, dy -136 px -> -4 in, -68 in -> (56, 32):
+    // box 56..76 x 32..52. Its bounding box overlaps Bed A (10..58 x 10..34) in the
+    // corner 56..58 x 32..34, but the circle (center (66, 42), r 10) does not: Bed A's
+    // nearest point (58, 34) is hypot(8, 8) ≈ 11.3 in away > 10. Clear of Bed B (x >= 100).
+    await user.click(shape('Container Barrel'))
+    const circleDrag = liveOn(shape('Container Barrel')).listeners
+    act(() => {
+      circleDrag.start()
+      circleDrag.move({ dx: -8, dy: -136 })
+    })
+    expectDims(56, 32, 20, 20)
+
+    // Same move as a rectangle: blocked by Bed A's corner.
+    await user.click(shape('Bed Bed A'))
+    await user.click(shape('Container Barrel'))
+    await user.selectOptions(input('Shape'), 'rectangle')
+    expectDims(60, 100, 20, 20)
+    const rectDrag = liveOn(shape('Container Barrel')).listeners
+    act(() => {
+      rectDrag.start()
+      rectDrag.move({ dx: -8, dy: -136 })
+    })
+    expectDims(60, 100, 20, 20)
+  })
+})

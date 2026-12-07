@@ -18,8 +18,8 @@ interface Props {
   selected: { type: 'bed' | 'container'; id: number } | null
   /** The selected shape's parsed edit box; null when nothing is selected or the box is invalid. */
   editBox: ParsedEdit | null
-  /** Attached to the selected shape's <g> (for drag-to-move). */
-  selectedNodeRef: RefObject<SVGGElement | null>
+  /** Registers the selected shape's <g> under its `${type}:${id}` key (for drag-to-move). */
+  registerNode: (key: string, el: SVGGElement | null) => void
   handleRefs: Record<ResizeCorner, RefObject<SVGRectElement | null>>
   onSelectShape: (type: 'bed' | 'container', id: number) => void
 }
@@ -40,7 +40,7 @@ export default function MapCanvas({
   containers,
   selected,
   editBox,
-  selectedNodeRef,
+  registerNode,
   handleRefs,
   onSelectShape,
 }: Props) {
@@ -79,7 +79,7 @@ export default function MapCanvas({
         return (
           <g
             key={`bed-${bed.id}`}
-            ref={isSelected ? selectedNodeRef : undefined}
+            ref={isSelected ? el => registerNode(`bed:${bed.id}`, el) : undefined}
             onClick={e => {
               e.stopPropagation()
               onSelectShape('bed', bed.id)
@@ -139,7 +139,7 @@ export default function MapCanvas({
         return (
           <g
             key={`container-${c.id}`}
-            ref={isSelected ? selectedNodeRef : undefined}
+            ref={isSelected ? el => registerNode(`container:${c.id}`, el) : undefined}
             onClick={e => {
               e.stopPropagation()
               onSelectShape('container', c.id)

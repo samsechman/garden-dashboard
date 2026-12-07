@@ -1,6 +1,5 @@
 import { useState, useReducer, useEffect, useRef, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import interact from 'interactjs'
 import { listBeds, createBed, updateBed, listPlants, type Bed, type Plant } from '../api/garden'
 import {
   listContainers,
@@ -13,7 +12,8 @@ import { ApiError } from '../api/client'
 import { shapesOverlap, type Shape } from '../lib/geometry'
 import { RESIZE_MIN_SIZE, svgScale } from '../lib/resize'
 import { useResizeGesture } from '../hooks/useResizeGesture'
-import { editReducer, parseEditBox, type ParsedEdit } from '../lib/editBox'
+import { useMoveGesture } from '../hooks/useMoveGesture'
+import { editReducer, parseEditBox } from '../lib/editBox'
 import MapCanvas from './map/MapCanvas'
 import BedEditPanel from './map/BedEditPanel'
 import ContainerEditPanel from './map/ContainerEditPanel'
@@ -97,12 +97,6 @@ export default function GardenMapPage({ onLogout }: Props) {
   const [editPlantId, setEditPlantId] = useState('')
   const [editPlantedDate, setEditPlantedDate] = useState('')
 
-  // Drag-to-move: gesture-scoped refs (avoid stale closures inside interact.js listeners)
-  const selectedNodeRef = useRef<SVGGElement | null>(null)
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null)
-  const dragDeltaRef = useRef({ dx: 0, dy: 0 })
-  const dragScaleRef = useRef({ scaleX: 1, scaleY: 1 })
-
   useEffect(() => {
     Promise.all([listBeds(), listContainers(), listPlants()])
       .then(([allBeds, allContainers, allPlants]) => {
@@ -139,18 +133,6 @@ export default function GardenMapPage({ onLogout }: Props) {
 
   // null when nothing is selected or the staged fields are not a valid box
   const editBox = edit ? parseEditBox(edit.fields) : null
-
-  // Kept in sync on every render (via effect, not during render) so interact.js
-  // listeners set up once per selection always read the latest edit values
-  // instead of a stale closure from whenever the effect last ran.
-  const latestEditRef = useRef<ParsedEdit | null>(editBox)
-  const bedsRef = useRef(beds)
-  const containersRef = useRef(containers)
-  useEffect(() => {
-    latestEditRef.current = editBox
-    bedsRef.current = beds
-    containersRef.current = containers
-  })
 
   let editError: string | null = null
   if (selected && editBox) {
@@ -233,48 +215,22 @@ export default function GardenMapPage({ onLogout }: Props) {
   // Drag-to-move the selected bed or container. Only stages values into
   // the edit box's x/y — never calls the API. Overlapping moves are hard-blocked:
   // the shape simply stops following the cursor rather than snapping elsewhere.
-  useEffect(() => {
-    if (!selected) return
-    const sel = selected
-    const node = selectedNodeRef.current
-    if (!node) return
-
-    const interactable = interact(node).draggable({
-      listeners: {
-        start() {
-          const e = latestEditRef.current
-          // null (invalid box) makes every move a no-op
-          dragStartRef.current = e ? { x: e.x, y: e.y } : null
-          dragDeltaRef.current = { dx: 0, dy: 0 }
-          dragScaleRef.current = computeScale()
-        },
-        move(event: { dx: number; dy: number }) {
-          const start = dragStartRef.current
-          if (!start) return
-          dragDeltaRef.current.dx += event.dx
-          dragDeltaRef.current.dy += event.dy
-          const { scaleX, scaleY } = dragScaleRef.current
-          const dxInches = (dragDeltaRef.current.dx * scaleX) / SCALE
-          const dyInches = (dragDeltaRef.current.dy * scaleY) / SCALE
-          const candidateX = start.x + dxInches
-          const candidateY = start.y + dyInches
-          const e = latestEditRef.current
-          if (!e) return
-          const conflict = findMapConflict(
-            candidateX, candidateY, e.width, e.height, e.shape,
-            bedsRef.current, containersRef.current, sel,
-          )
-          if (conflict) return
-          dispatch({ type: 'applyBox', box: { x: candidateX, y: candidateY } })
-        },
-      },
-    })
-
-    return () => {
-      interactable.unset()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.type, selected?.id])
+  const selectedKey = selected ? `${selected.type}:${selected.id}` : null
+  const { registerNode } = useMoveGesture<string, { x: number; y: number }>({
+    keys: selectedKey ? [selectedKey] : [],
+    pxPerInch: SCALE,
+    getScale: computeScale,
+    // null (invalid box) makes every move a no-op
+    getStart: () => (editBox ? { x: editBox.x, y: editBox.y } : null),
+    onMove: (_key, pos) => {
+      if (!editBox) return
+      const conflict = findMapConflict(
+        pos.x, pos.y, editBox.width, editBox.height, editBox.shape, beds, containers, selected,
+      )
+      if (conflict) return
+      dispatch({ type: 'applyBox', box: { x: pos.x, y: pos.y } })
+    },
+  })
 
   // Drag-to-resize via the four corner handles. Same stage-only, hard-block
   // behavior as drag-to-move, using resizeCorner to compute the candidate box.
@@ -488,7 +444,7 @@ export default function GardenMapPage({ onLogout }: Props) {
             containers={containers}
             selected={selected}
             editBox={editBox}
-            selectedNodeRef={selectedNodeRef}
+            registerNode={registerNode}
             handleRefs={handleRefs}
             onSelectShape={handleSelectShape}
           />
