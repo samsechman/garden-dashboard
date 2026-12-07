@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { getDashboard, type DashboardData } from '../../api/dashboard'
+import { getDashboard, type DashboardData, type MoistureSummary } from '../../api/dashboard'
+import { submitReading, type MoistureReading } from '../../api/moisture'
 import DashboardPage from '../DashboardPage'
 
 vi.mock('../../api/dashboard')
+vi.mock('../../api/moisture')
 vi.mock('../WeatherWidget', () => ({ default: () => <div data-testid="weather-stub" /> }))
 // Each bed card renders one RainfallLogForm; the stub's button triggers the
 // dashboard refresh it was given.
@@ -25,8 +27,15 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+const NOTE = "Couldn't refresh the dashboard. Showing the last loaded data."
+
 // Dashboard data whose single recommendation message identifies the version.
-function dashboard(recMessage: string): DashboardData {
+// The one bed's moisture reading is optional.
+function dashboard(recMessage: string, moisturePct: number | null = null): DashboardData {
+  const moisture: MoistureSummary | null =
+    moisturePct === null
+      ? null
+      : { moisture_pct: moisturePct, source: 'manual', read_at: '2026-06-15T15:00:00Z' }
   return {
     generated_at: '2026-06-15T16:00:00Z',
     recommendations: [
@@ -50,7 +59,7 @@ function dashboard(recMessage: string): DashboardData {
         name: 'North bed',
         notes: null,
         created_at: '2026-01-01T00:00:00Z',
-        moisture: null,
+        moisture,
         placements: [
           {
             id: 10,
@@ -82,6 +91,24 @@ function renderPage() {
 
 async function triggerRefresh() {
   await act(async () => fireEvent.click(screen.getByText('stub-log-rainfall')))
+}
+
+function savedReading(pct: number): MoistureReading {
+  return {
+    id: 99,
+    bed_id: 1,
+    moisture_pct: pct,
+    source: 'manual',
+    read_at: '2026-06-15T16:00:00Z',
+    created_at: '2026-06-15T16:00:00Z',
+  }
+}
+
+// Logs a moisture reading through the bed card's inline MoistureCell.
+async function logMoisture(pct: number) {
+  fireEvent.click(screen.getByRole('button', { name: 'Log' }))
+  fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: String(pct) } })
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save' })))
 }
 
 describe('DashboardPage', () => {
@@ -144,21 +171,99 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Rain covered the basil')).toBeInTheDocument()
   })
 
-  it('a failed refresh keeps the old data on screen and shows no alert', async () => {
-    const refresh = deferred<DashboardData>()
+  it('a failed refresh keeps the old data on screen with a non-alert note; the note hides during a retry and stays gone after it succeeds', async () => {
+    const failing = deferred<DashboardData>()
+    const retry = deferred<DashboardData>()
     vi.mocked(getDashboard)
       .mockResolvedValueOnce(dashboard('Water the basil'))
-      .mockReturnValueOnce(refresh.promise)
+      .mockReturnValueOnce(failing.promise)
+      .mockReturnValueOnce(retry.promise)
     renderPage()
     await screen.findByText('Water the basil')
 
     await triggerRefresh()
-    await act(async () => refresh.reject(new Error('network down')))
+    await act(async () => failing.reject(new Error('network down')))
 
     expect(screen.getByText('Water the basil')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'North bed' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('Loading dashboard…')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(NOTE)
+
+    // useAsync clears the error when a refetch starts: no note while retrying.
+    await triggerRefresh()
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
+
+    await act(async () => retry.resolve(dashboard('Rain covered the basil')))
+    expect(screen.getByText('Rain covered the basil')).toBeInTheDocument()
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
+  })
+
+  it('shows no refresh note on a clean load or on the initial-failure screen', async () => {
+    vi.mocked(getDashboard).mockResolvedValueOnce(dashboard('Water the basil'))
+    const { unmount } = renderPage()
+    await screen.findByText('Water the basil')
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    unmount()
+
+    vi.mocked(getDashboard).mockRejectedValueOnce(new Error('network down'))
+    renderPage()
+    await screen.findByRole('alert')
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  describe('logging moisture', () => {
+    it('refetches the dashboard', async () => {
+      vi.mocked(getDashboard)
+        .mockResolvedValueOnce(dashboard('Water the basil', 20))
+        .mockResolvedValueOnce(dashboard('Basil is fine', 60))
+      vi.mocked(submitReading).mockResolvedValue(savedReading(60))
+      renderPage()
+      await screen.findByText('Water the basil')
+
+      await logMoisture(60)
+
+      expect(submitReading).toHaveBeenCalledWith(1, 60)
+      expect(getDashboard).toHaveBeenCalledTimes(2)
+      expect(await screen.findByText('Basil is fine')).toBeInTheDocument()
+    })
+
+    it('shows the logged reading at once, then the server value once the refetch returns', async () => {
+      const refresh = deferred<DashboardData>()
+      vi.mocked(getDashboard)
+        .mockResolvedValueOnce(dashboard('Water the basil', 62))
+        .mockReturnValueOnce(refresh.promise)
+      vi.mocked(submitReading).mockResolvedValue(savedReading(30))
+      renderPage()
+      expect(await screen.findByText('62% — Good')).toBeInTheDocument()
+
+      await logMoisture(30)
+      expect(screen.getByText('30% — Low')).toBeInTheDocument()
+      expect(screen.queryByText('62% — Good')).not.toBeInTheDocument()
+
+      await act(async () => refresh.resolve(dashboard('Too wet', 80)))
+      expect(screen.getByText('80% — Wet')).toBeInTheDocument()
+      expect(screen.queryByText('30% — Low')).not.toBeInTheDocument()
+    })
+
+    it('keeps the logged reading and shows the note when the refetch fails', async () => {
+      const refresh = deferred<DashboardData>()
+      vi.mocked(getDashboard)
+        .mockResolvedValueOnce(dashboard('Water the basil', 62))
+        .mockReturnValueOnce(refresh.promise)
+      vi.mocked(submitReading).mockResolvedValue(savedReading(30))
+      renderPage()
+      await screen.findByText('62% — Good')
+
+      await logMoisture(30)
+      await act(async () => refresh.reject(new Error('network down')))
+
+      expect(screen.getByText('30% — Low')).toBeInTheDocument()
+      expect(screen.queryByText('62% — Good')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent(NOTE)
+    })
   })
 
   it('out-of-order refreshes: the newer response wins even if the older one lands last', async () => {

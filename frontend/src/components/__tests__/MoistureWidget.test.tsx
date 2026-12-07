@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { getLatestReading, submitReading, type MoistureReading } from '../../api/moisture'
 import { ApiError } from '../../api/client'
@@ -26,6 +26,17 @@ function reading(overrides: Partial<MoistureReading> = {}): MoistureReading {
     created_at: new Date(NOW.getTime() - 5 * 60_000).toISOString(),
     ...overrides,
   }
+}
+
+// A promise whose resolve/reject can be called from the test.
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 describe('MoistureWidget', () => {
@@ -105,5 +116,57 @@ describe('MoistureWidget', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to save reading.')
+  })
+
+  it('a saved reading is not overwritten by a slower initial load that lands after it', async () => {
+    const load = deferred<MoistureReading | null>()
+    vi.mocked(getLatestReading).mockReturnValue(load.promise)
+    vi.mocked(submitReading).mockResolvedValue(
+      reading({ id: 2, moisture_pct: 30, read_at: NOW.toISOString() }),
+    )
+    const user = userEvent.setup()
+    render(<MoistureWidget bedId={BED_ID} />)
+    expect(screen.getByText('…')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: '30' } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('30% — Low')).toBeInTheDocument()
+
+    // The GET sent before the save now answers with the older reading.
+    await act(async () => load.resolve(reading({ moisture_pct: 62 })))
+
+    expect(screen.getByText('30% — Low')).toBeInTheDocument()
+    expect(screen.getByText('just now')).toBeInTheDocument()
+    expect(screen.queryByText('62% — Good')).not.toBeInTheDocument()
+  })
+
+  it('a failed load shows "Couldn\'t load moisture." rather than "No readings yet"', async () => {
+    vi.mocked(getLatestReading).mockRejectedValue(new ApiError(500, 'Failed to load latest reading.'))
+    render(<MoistureWidget bedId={BED_ID} />)
+
+    expect(await screen.findByText("Couldn't load moisture.")).toBeInTheDocument()
+    expect(screen.queryByText('No readings yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('…')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Log reading' })).toBeEnabled()
+  })
+
+  it('after a failed load, saving still works, shows the reading and clears the load error', async () => {
+    vi.mocked(getLatestReading).mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.mocked(submitReading).mockResolvedValue(
+      reading({ id: 2, moisture_pct: 80, read_at: NOW.toISOString() }),
+    )
+    const user = userEvent.setup()
+    render(<MoistureWidget bedId={BED_ID} />)
+    await screen.findByText("Couldn't load moisture.")
+
+    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: '80' } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(submitReading).toHaveBeenCalledWith(BED_ID, 80)
+    expect(await screen.findByText('80% — Wet')).toBeInTheDocument()
+    expect(screen.getByText('just now')).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load moisture.")).not.toBeInTheDocument()
   })
 })

@@ -490,21 +490,54 @@ describe('GardenMapPage', () => {
     })
   })
 
-  describe('current behavior', () => {
-    // CURRENT BEHAVIOR, possibly a bug: after a failed load the (empty) map
-    // still renders and can be clicked to start adding shapes.
-    it('still renders the map after a failed load', async () => {
+  describe('initial load failure', () => {
+    it('shows only the error: no map, no add flow, no edit panels', async () => {
       vi.mocked(listBeds).mockRejectedValue(new Error('network down'))
       render(
         <MemoryRouter>
           <GardenMapPage onLogout={() => {}} />
         </MemoryRouter>,
       )
-      await screen.findByRole('alert')
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Failed to load garden map data. Please refresh the page.',
+      )
+      expect(screen.getByRole('heading', { name: 'Garden Map' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument()
+
+      expect(screen.queryByRole('img', { name: 'Whole garden map' })).not.toBeInTheDocument()
+      expect(document.querySelector('svg.bed-canvas')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Add Bed here' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Add Container here' })).not.toBeInTheDocument()
+      expect(screen.queryByText('Click the map to add a bed or container.')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('after a successful load', () => {
+    it('renders every loaded bed and container on the map', async () => {
+      await renderLoaded()
       expect(screen.getByRole('img', { name: 'Whole garden map' })).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /^Bed / })).not.toBeInTheDocument()
+      for (const label of ['Bed Bed A', 'Bed Bed B', 'Container Pot', 'Container Barrel']) {
+        expect(shape(label)).toBeInTheDocument()
+      }
+    })
+
+    it('a failed add keeps the map and the add form, and shows the error', async () => {
+      const user = userEvent.setup()
+      vi.mocked(createBed).mockRejectedValue(new ApiError(409, 'Overlaps another bed.'))
+      await renderLoaded()
+
       fireEvent.click(background(), { clientX: 400, clientY: 300 })
-      expect(screen.getByRole('button', { name: 'Add Bed here' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Add Bed here' }))
+      await user.type(input('Name'), 'New bed')
+      fireEvent.change(input('Width (inches)'), { target: { value: '10' } })
+      fireEvent.change(input('Height (inches)'), { target: { value: '5' } })
+      await user.click(screen.getByRole('button', { name: 'Add Bed' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Overlaps another bed.')
+      expect(screen.getByRole('img', { name: 'Whole garden map' })).toBeInTheDocument()
+      expect(shape('Bed Bed A')).toBeInTheDocument()
+      expect(input('Name')).toHaveValue('New bed')
+      expect(screen.getByRole('button', { name: 'Add Bed' })).toBeEnabled()
     })
   })
 

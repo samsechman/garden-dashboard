@@ -70,6 +70,9 @@ export default function GardenMapPage({ onLogout }: Props) {
   const [plants, setPlants] = useState<Plant[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Set only by the initial load's failure (action errors use `error` alone):
+  // the page then shows just the error, with no empty map to add to.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -106,6 +109,7 @@ export default function GardenMapPage({ onLogout }: Props) {
       })
       .catch(() => {
         setError('Failed to load garden map data. Please refresh the page.')
+        setLoadFailed(true)
       })
       .finally(() => {
         setLoading(false)
@@ -431,134 +435,138 @@ export default function GardenMapPage({ onLogout }: Props) {
           <h1>Garden Map</h1>
         </div>
 
-        <div className="bed-canvas-scroll">
-          <MapCanvas
-            svgRef={svgRef}
-            svgWidth={svgWidth}
-            svgHeight={svgHeight}
-            pxPerInch={SCALE}
-            creating={creating}
-            busy={busy}
-            onCanvasClick={handleCanvasClick}
-            beds={beds}
-            containers={containers}
-            selected={selected}
-            editBox={editBox}
-            registerNode={registerNode}
-            handleRefs={handleRefs}
-            onSelectShape={handleSelectShape}
-          />
-        </div>
+        {!loadFailed && (
+          <>
+            <div className="bed-canvas-scroll">
+              <MapCanvas
+                svgRef={svgRef}
+                svgWidth={svgWidth}
+                svgHeight={svgHeight}
+                pxPerInch={SCALE}
+                creating={creating}
+                busy={busy}
+                onCanvasClick={handleCanvasClick}
+                beds={beds}
+                containers={containers}
+                selected={selected}
+                editBox={editBox}
+                registerNode={registerNode}
+                handleRefs={handleRefs}
+                onSelectShape={handleSelectShape}
+              />
+            </div>
 
-        {selectedBed && (
-          <BedEditPanel
-            name={selectedBed.name}
-            editX={edit ? edit.fields.x : ''}
-            editY={edit ? edit.fields.y : ''}
-            editW={edit ? edit.fields.width : ''}
-            editH={edit ? edit.fields.height : ''}
-            busy={busy}
-            canSave={canSaveEdit}
-            editError={editError}
-            onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
-            onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
-            onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
-            onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
-            onSave={handleSaveEdit}
-            onCancel={() => dispatch({ type: 'clear' })}
-          />
-        )}
-
-        {selectedContainer && (
-          <ContainerEditPanel
-            title={selectedContainer.name}
-            plants={plants}
-            editName={editName}
-            editX={edit ? edit.fields.x : ''}
-            editY={edit ? edit.fields.y : ''}
-            editW={edit ? edit.fields.width : ''}
-            editH={edit ? edit.fields.height : ''}
-            editShape={edit ? edit.fields.shape : 'rectangle'}
-            editPlantId={editPlantId}
-            editPlantedDate={editPlantedDate}
-            busy={busy}
-            canSave={canSaveEdit}
-            editError={editError}
-            onNameChange={setEditName}
-            onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
-            onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
-            onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
-            onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
-            onShapeChange={shape => dispatch({ type: 'setShape', shape })}
-            onPlantIdChange={v => {
-              setEditPlantId(v)
-              if (!v) setEditPlantedDate('')
-            }}
-            onPlantedDateChange={setEditPlantedDate}
-            onSave={handleSaveEdit}
-            onCancel={() => dispatch({ type: 'clear' })}
-            onDelete={handleDeleteContainer}
-          />
-        )}
-
-        {addClick && (
-          <AddFlowPanel
-            x={addClick.x}
-            y={addClick.y}
-            showChooser={addType === null}
-            onChooseBed={() => setAddType('bed')}
-            onChooseContainer={() => setAddType('container')}
-            onCancel={resetAddFlow}
-          >
-            {addType === 'bed' && (
-              <AddBedForm
-                name={bedName}
-                width={bedWidth}
-                height={bedHeight}
-                busy={creating}
-                canAdd={canAddBed}
-                overlapError={bedOverlapError}
-                onNameChange={setBedName}
-                onWidthChange={setBedWidth}
-                onHeightChange={setBedHeight}
-                onAdd={handleAddBed}
-                onCancel={resetAddFlow}
+            {selectedBed && (
+              <BedEditPanel
+                name={selectedBed.name}
+                editX={edit ? edit.fields.x : ''}
+                editY={edit ? edit.fields.y : ''}
+                editW={edit ? edit.fields.width : ''}
+                editH={edit ? edit.fields.height : ''}
+                busy={busy}
+                canSave={canSaveEdit}
+                editError={editError}
+                onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
+                onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
+                onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
+                onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
+                onSave={handleSaveEdit}
+                onCancel={() => dispatch({ type: 'clear' })}
               />
             )}
 
-            {addType === 'container' && (
-              <AddContainerForm
+            {selectedContainer && (
+              <ContainerEditPanel
+                title={selectedContainer.name}
                 plants={plants}
-                name={containerName}
-                width={containerWidth}
-                height={containerHeight}
-                shape={containerShape}
-                plantId={containerPlantId}
-                plantedDate={containerPlantedDate}
-                busy={creating}
-                canAdd={canAddContainer}
-                overlapError={containerOverlapError}
-                onNameChange={setContainerName}
-                onWidthChange={setContainerWidth}
-                onHeightChange={setContainerHeight}
-                onShapeChange={setContainerShape}
+                editName={editName}
+                editX={edit ? edit.fields.x : ''}
+                editY={edit ? edit.fields.y : ''}
+                editW={edit ? edit.fields.width : ''}
+                editH={edit ? edit.fields.height : ''}
+                editShape={edit ? edit.fields.shape : 'rectangle'}
+                editPlantId={editPlantId}
+                editPlantedDate={editPlantedDate}
+                busy={busy}
+                canSave={canSaveEdit}
+                editError={editError}
+                onNameChange={setEditName}
+                onXChange={value => dispatch({ type: 'setField', field: 'x', value })}
+                onYChange={value => dispatch({ type: 'setField', field: 'y', value })}
+                onWChange={value => dispatch({ type: 'setField', field: 'width', value })}
+                onHChange={value => dispatch({ type: 'setField', field: 'height', value })}
+                onShapeChange={shape => dispatch({ type: 'setShape', shape })}
                 onPlantIdChange={v => {
-                  setContainerPlantId(v)
-                  if (!v) setContainerPlantedDate('')
+                  setEditPlantId(v)
+                  if (!v) setEditPlantedDate('')
                 }}
-                onPlantedDateChange={setContainerPlantedDate}
-                onAdd={handleAddContainer}
-                onCancel={resetAddFlow}
+                onPlantedDateChange={setEditPlantedDate}
+                onSave={handleSaveEdit}
+                onCancel={() => dispatch({ type: 'clear' })}
+                onDelete={handleDeleteContainer}
               />
             )}
-          </AddFlowPanel>
-        )}
 
-        <p className="hint">
-          {beds.length === 0 && containers.length === 0
-            ? 'Click the map to add a bed or container.'
-            : 'Click a bed or container to move, resize, or edit it, or click empty space to add.'}
-        </p>
+            {addClick && (
+              <AddFlowPanel
+                x={addClick.x}
+                y={addClick.y}
+                showChooser={addType === null}
+                onChooseBed={() => setAddType('bed')}
+                onChooseContainer={() => setAddType('container')}
+                onCancel={resetAddFlow}
+              >
+                {addType === 'bed' && (
+                  <AddBedForm
+                    name={bedName}
+                    width={bedWidth}
+                    height={bedHeight}
+                    busy={creating}
+                    canAdd={canAddBed}
+                    overlapError={bedOverlapError}
+                    onNameChange={setBedName}
+                    onWidthChange={setBedWidth}
+                    onHeightChange={setBedHeight}
+                    onAdd={handleAddBed}
+                    onCancel={resetAddFlow}
+                  />
+                )}
+
+                {addType === 'container' && (
+                  <AddContainerForm
+                    plants={plants}
+                    name={containerName}
+                    width={containerWidth}
+                    height={containerHeight}
+                    shape={containerShape}
+                    plantId={containerPlantId}
+                    plantedDate={containerPlantedDate}
+                    busy={creating}
+                    canAdd={canAddContainer}
+                    overlapError={containerOverlapError}
+                    onNameChange={setContainerName}
+                    onWidthChange={setContainerWidth}
+                    onHeightChange={setContainerHeight}
+                    onShapeChange={setContainerShape}
+                    onPlantIdChange={v => {
+                      setContainerPlantId(v)
+                      if (!v) setContainerPlantedDate('')
+                    }}
+                    onPlantedDateChange={setContainerPlantedDate}
+                    onAdd={handleAddContainer}
+                    onCancel={resetAddFlow}
+                  />
+                )}
+              </AddFlowPanel>
+            )}
+
+            <p className="hint">
+              {beds.length === 0 && containers.length === 0
+                ? 'Click the map to add a bed or container.'
+                : 'Click a bed or container to move, resize, or edit it, or click empty space to add.'}
+            </p>
+          </>
+        )}
       </main>
     </div>
   )

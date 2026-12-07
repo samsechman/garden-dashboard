@@ -107,10 +107,22 @@ function RecommendationsPanel({ bedRecs }: { bedRecs: BedRecommendations[] }) {
 interface MoistureCellProps {
   bedId: number
   initial: MoistureSummary | null
+  onLogged: () => void
 }
 
-function MoistureCell({ bedId, initial }: MoistureCellProps) {
-  const [current, setCurrent] = useState<MoistureSummary | null>(initial)
+function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
+  // The reading just logged here, shown until the page brings a new server
+  // value. Every successful dashboard fetch passes a new `initial` object, so a
+  // changed prop means the server's value is current again: drop the override
+  // (adjusting state during render rather than in an effect). A failed refetch
+  // leaves the prop unchanged, so the logged reading stays.
+  const [submitted, setSubmitted] = useState<MoistureSummary | null>(null)
+  const [prevInitial, setPrevInitial] = useState(initial)
+  if (initial !== prevInitial) {
+    setPrevInitial(initial)
+    setSubmitted(null)
+  }
+  const current = submitted ?? initial
   const [logging, setLogging] = useState(false)
   const [sliderVal, setSliderVal] = useState(50)
   const [busy, setBusy] = useState(false)
@@ -121,12 +133,13 @@ function MoistureCell({ bedId, initial }: MoistureCellProps) {
     setError(null)
     try {
       const reading = await submitReading(bedId, sliderVal)
-      setCurrent({
+      setSubmitted({
         moisture_pct: reading.moisture_pct,
         source: reading.source,
         read_at: reading.read_at,
       })
       setLogging(false)
+      onLogged()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to save reading.')
     } finally {
@@ -198,7 +211,15 @@ function MoistureCell({ bedId, initial }: MoistureCellProps) {
 
 // ── Bed summary card ──────────────────────────────────────────────────────────
 
-function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfallLogged: () => void }) {
+function BedSummaryCard({
+  bed,
+  onRainfallLogged,
+  onMoistureLogged,
+}: {
+  bed: BedSummary
+  onRainfallLogged: () => void
+  onMoistureLogged: () => void
+}) {
   return (
     <div className="card dash-bed-card">
       <div className="dash-bed-header">
@@ -206,7 +227,7 @@ function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfall
         <span className="dash-bed-count">{bed.placements.length} plant{bed.placements.length !== 1 ? 's' : ''}</span>
       </div>
 
-      <MoistureCell bedId={bed.id} initial={bed.moisture} />
+      <MoistureCell bedId={bed.id} initial={bed.moisture} onLogged={onMoistureLogged} />
       <RainfallLogForm bedId={bed.id} onLogged={onRainfallLogged} />
 
       {bed.placements.length > 0 ? (
@@ -231,7 +252,7 @@ export default function DashboardPage({ onLogout }: Props) {
   const navigate = useNavigate()
   // refetch() re-fetches the whole dashboard so recommendations reflect newly
   // logged rainfall (e.g. a "water" rec turning into "no_water_rain"). While it
-  // runs, and if it fails, the data already on screen stays.
+  // runs, and if it fails, the data already on screen stays (with a note below).
   const { data, error, refetch } = useAsync(getDashboard, [])
 
   // Show the loading screen only before there is any data. `loading` is not
@@ -270,10 +291,14 @@ export default function DashboardPage({ onLogout }: Props) {
       </header>
 
       <main className="dash-content">
-        {/* Only the initial load's failure is shown; a failed refetch keeps
-            the old data and stays silent. Fixed wording: useAsync's text is ignored. */}
+        {/* Fixed wording in both messages: useAsync's error text is ignored. */}
         {data === undefined && (
           <p className="msg msg-error" role="alert">Failed to load dashboard. Please refresh.</p>
+        )}
+        {/* A refetch failed while data is on screen. useAsync clears `error`
+            when the next refetch starts, so this hides during a retry. */}
+        {data !== undefined && error !== null && (
+          <p className="msg msg-error" role="status">Couldn't refresh the dashboard. Showing the last loaded data.</p>
         )}
 
         <WeatherWidget />
@@ -300,7 +325,7 @@ export default function DashboardPage({ onLogout }: Props) {
               ) : (
                 <div className="dash-beds-grid">
                   {data.beds.map(bed => (
-                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refetch} />
+                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refetch} onMoistureLogged={refetch} />
                   ))}
                 </div>
               )}

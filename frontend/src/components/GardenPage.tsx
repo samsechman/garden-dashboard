@@ -22,6 +22,9 @@ export default function GardenPage({ onLogout }: Props) {
   const [plants, setPlants] = useState<Plant[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Set only by the initial load's failure (action errors use `error` alone):
+  // the page then shows just the error, with no empty garden to add to.
+  const [loadFailed, setLoadFailed] = useState(false)
 
   const [addingBed, setAddingBed] = useState(false)
   const [newBedName, setNewBedName] = useState('')
@@ -44,6 +47,7 @@ export default function GardenPage({ onLogout }: Props) {
       )
       .catch(() => {
         setError('Failed to load garden data. Please refresh the page.')
+        setLoadFailed(true)
       })
       .finally(() => {
         setLoading(false)
@@ -136,108 +140,112 @@ export default function GardenPage({ onLogout }: Props) {
           </p>
         )}
 
-        <WeatherWidget />
+        {!loadFailed && <WeatherWidget />}
 
         <div className="garden-header">
           <h1>Garden Layout</h1>
-          {!addingBed && (
+          {!addingBed && !loadFailed && (
             <button className="btn-primary" onClick={() => setAddingBed(true)}>
               + Add Bed
             </button>
           )}
         </div>
 
-        {/* ── New bed form ──────────────────────────────────────────── */}
-        {addingBed && (
-          <section className="card">
-            <h2>New Bed</h2>
-            <div className="add-bed-form">
-              <label className="field">
-                <span>Bed name</span>
-                <input
-                  autoFocus
-                  type="text"
-                  value={newBedName}
-                  onChange={e => setNewBedName(e.target.value)}
-                  onKeyDown={handleAddBedKey}
-                  placeholder="e.g. Raised Bed 1"
-                  maxLength={200}
-                  disabled={creating}
-                />
-              </label>
-              <label className="field">
-                <span>Width (inches)</span>
-                <input
-                  type="number"
-                  value={newBedWidth}
-                  onChange={e => setNewBedWidth(e.target.value)}
-                  onKeyDown={handleAddBedKey}
-                  min={0.01}
-                  step="any"
-                  placeholder="e.g. 48"
-                  disabled={creating}
-                />
-              </label>
-              <label className="field">
-                <span>Height (inches)</span>
-                <input
-                  type="number"
-                  value={newBedHeight}
-                  onChange={e => setNewBedHeight(e.target.value)}
-                  onKeyDown={handleAddBedKey}
-                  min={0.01}
-                  step="any"
-                  placeholder="e.g. 96"
-                  disabled={creating}
-                />
-              </label>
-              <button
-                className="btn-primary"
-                onClick={handleAddBed}
-                disabled={
-                  creating ||
-                  !newBedName.trim() ||
-                  !isValidPositiveNumber(newBedWidth) ||
-                  !isValidPositiveNumber(newBedHeight)
-                }
-              >
-                {creating ? 'Adding…' : 'Add Bed'}
-              </button>
-              <button
-                className="btn-ghost"
-                onClick={() => {
-                  setAddingBed(false)
-                  setNewBedName('')
-                  setNewBedWidth('')
-                  setNewBedHeight('')
-                }}
-                disabled={creating}
-                style={{ color: 'var(--gray-600)' }}
-              >
-                Cancel
-              </button>
-            </div>
-          </section>
-        )}
+        {!loadFailed && (
+          <>
+            {/* ── New bed form ──────────────────────────────────────────── */}
+            {addingBed && (
+              <section className="card">
+                <h2>New Bed</h2>
+                <div className="add-bed-form">
+                  <label className="field">
+                    <span>Bed name</span>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={newBedName}
+                      onChange={e => setNewBedName(e.target.value)}
+                      onKeyDown={handleAddBedKey}
+                      placeholder="e.g. Raised Bed 1"
+                      maxLength={200}
+                      disabled={creating}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Width (inches)</span>
+                    <input
+                      type="number"
+                      value={newBedWidth}
+                      onChange={e => setNewBedWidth(e.target.value)}
+                      onKeyDown={handleAddBedKey}
+                      min={0.01}
+                      step="any"
+                      placeholder="e.g. 48"
+                      disabled={creating}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Height (inches)</span>
+                    <input
+                      type="number"
+                      value={newBedHeight}
+                      onChange={e => setNewBedHeight(e.target.value)}
+                      onKeyDown={handleAddBedKey}
+                      min={0.01}
+                      step="any"
+                      placeholder="e.g. 96"
+                      disabled={creating}
+                    />
+                  </label>
+                  <button
+                    className="btn-primary"
+                    onClick={handleAddBed}
+                    disabled={
+                      creating ||
+                      !newBedName.trim() ||
+                      !isValidPositiveNumber(newBedWidth) ||
+                      !isValidPositiveNumber(newBedHeight)
+                    }
+                  >
+                    {creating ? 'Adding…' : 'Add Bed'}
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    onClick={() => {
+                      setAddingBed(false)
+                      setNewBedName('')
+                      setNewBedWidth('')
+                      setNewBedHeight('')
+                    }}
+                    disabled={creating}
+                    style={{ color: 'var(--gray-600)' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            )}
 
-        {/* ── Bed list or empty state ───────────────────────────────── */}
-        {beds.length === 0 && !addingBed ? (
-          <div className="garden-empty">
-            <p>No beds yet — add one to start planning your garden.</p>
-            <button className="btn-primary" onClick={() => setAddingBed(true)}>
-              + Add Bed
-            </button>
-          </div>
-        ) : (
-          beds.map(bed => (
-            <BedCard
-              key={bed.id}
-              bed={bed}
-              plants={plants}
-              onDelete={() => handleDeleteBed(bed.id)}
-              onRename={name => handleRenameBed(bed.id, name)}
-            />
-          ))
+            {/* ── Bed list or empty state ───────────────────────────────── */}
+            {beds.length === 0 && !addingBed ? (
+              <div className="garden-empty">
+                <p>No beds yet — add one to start planning your garden.</p>
+                <button className="btn-primary" onClick={() => setAddingBed(true)}>
+                  + Add Bed
+                </button>
+              </div>
+            ) : (
+              beds.map(bed => (
+                <BedCard
+                  key={bed.id}
+                  bed={bed}
+                  plants={plants}
+                  onDelete={() => handleDeleteBed(bed.id)}
+                  onRename={name => handleRenameBed(bed.id, name)}
+                />
+              ))
+            )}
+          </>
         )}
       </main>
     </div>

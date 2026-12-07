@@ -1,32 +1,35 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { getLatestReading, submitReading, type MoistureReading } from '../api/moisture'
 import { ApiError } from '../api/client'
 import { moistureLevel, LEVEL_LABELS } from '../lib/moisture'
 import { fmtRelative } from '../lib/dates'
+import { useAsync } from '../hooks/useAsync'
 
 interface Props {
   bedId: number
 }
 
 export default function MoistureWidget({ bedId }: Props) {
-  const [latest, setLatest] = useState<MoistureReading | null | undefined>(undefined)
+  // The server's latest reading: null = the bed has no readings (the API
+  // answers 200 null); undefined = not loaded (yet, or the load failed).
+  const { data, error: loadError } = useAsync(() => getLatestReading(bedId), [bedId])
+  // The reading returned by a successful save here. It wins over `data`, so a
+  // slower initial GET can't overwrite it. It is not tied to bedId: GardenPage
+  // keys each BedCard by bed.id, so this widget never changes beds.
+  const [submitted, setSubmitted] = useState<MoistureReading | null>(null)
+  const latest = submitted ?? data
+  const loadFailed = latest === undefined && loadError !== null
   const [logging, setLogging] = useState(false)
   const [sliderVal, setSliderVal] = useState(50)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    getLatestReading(bedId)
-      .then(setLatest)
-      .catch(() => setLatest(null))
-  }, [bedId])
 
   async function handleSubmit() {
     setBusy(true)
     setError(null)
     try {
       const r = await submitReading(bedId, sliderVal)
-      setLatest(r)
+      setSubmitted(r)
       setLogging(false)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to save reading.')
@@ -41,7 +44,11 @@ export default function MoistureWidget({ bedId }: Props) {
     <div className="moisture-widget">
       <div className="moisture-row">
         <span className="moisture-label">Moisture</span>
-        {latest === undefined ? (
+        {loadFailed ? (
+          <p className="msg msg-error" role="alert" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+            Couldn't load moisture.
+          </p>
+        ) : latest === undefined ? (
           <span className="moisture-loading">…</span>
         ) : latest === null ? (
           <span className="moisture-none">No readings yet</span>
@@ -50,7 +57,7 @@ export default function MoistureWidget({ bedId }: Props) {
             {Math.round(latest.moisture_pct)}% — {LEVEL_LABELS[level!]}
           </span>
         )}
-        {latest !== null && (
+        {latest !== null && !loadFailed && (
           <span className="moisture-age">{latest ? fmtRelative(latest.read_at) : ''}</span>
         )}
         <button
