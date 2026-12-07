@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   getDashboard,
-  type DashboardData,
   type BedSummary,
   type BedRecommendations,
   type Recommendation,
@@ -10,6 +9,7 @@ import {
 } from '../api/dashboard'
 import { submitReading } from '../api/moisture'
 import { ApiError } from '../api/client'
+import { useAsync } from '../hooks/useAsync'
 import WeatherWidget from './WeatherWidget'
 import RainfallLogForm from './RainfallLogForm'
 import { fmtMonthDay, fmtRelative } from '../lib/dates'
@@ -229,28 +229,14 @@ function BedSummaryCard({ bed, onRainfallLogged }: { bed: BedSummary; onRainfall
 
 export default function DashboardPage({ onLogout }: Props) {
   const navigate = useNavigate()
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  // refetch() re-fetches the whole dashboard so recommendations reflect newly
+  // logged rainfall (e.g. a "water" rec turning into "no_water_rain"). While it
+  // runs, and if it fails, the data already on screen stays.
+  const { data, error, refetch } = useAsync(getDashboard, [])
 
-  useEffect(() => {
-    getDashboard()
-      .then(setData)
-      .catch(() => setError('Failed to load dashboard. Please refresh.'))
-      .finally(() => setLoading(false))
-  }, [])
-
-  // Re-fetches the whole dashboard so recommendations reflect newly logged
-  // rainfall (e.g. a "water" rec turning into "no_water_rain").
-  async function refreshDashboard() {
-    try {
-      setData(await getDashboard())
-    } catch {
-      // Leave existing data in place; the user's log action already succeeded.
-    }
-  }
-
-  if (loading) {
+  // Show the loading screen only before there is any data. `loading` is not
+  // used here because it is also true during a refetch.
+  if (data === undefined && error === null) {
     return (
       <div className="page">
         <header className="topbar">
@@ -284,8 +270,10 @@ export default function DashboardPage({ onLogout }: Props) {
       </header>
 
       <main className="dash-content">
-        {error && (
-          <p className="msg msg-error" role="alert">{error}</p>
+        {/* Only the initial load's failure is shown; a failed refetch keeps
+            the old data and stays silent. Fixed wording: useAsync's text is ignored. */}
+        {data === undefined && (
+          <p className="msg msg-error" role="alert">Failed to load dashboard. Please refresh.</p>
         )}
 
         <WeatherWidget />
@@ -312,7 +300,7 @@ export default function DashboardPage({ onLogout }: Props) {
               ) : (
                 <div className="dash-beds-grid">
                   {data.beds.map(bed => (
-                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refreshDashboard} />
+                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refetch} />
                   ))}
                 </div>
               )}
