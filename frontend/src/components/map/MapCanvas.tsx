@@ -24,8 +24,10 @@ interface Props {
   onSelectShape: (type: 'bed' | 'container', id: number) => void
 }
 
-const BED_COLOR = '#a1887f'
-const CONTAINER_COLOR = '#d98c56'
+// Fills and label color are tokens (see tokens.css) chosen for the dark canvas.
+const BED_COLOR = 'var(--map-bed)'
+const CONTAINER_COLOR = 'var(--map-container)'
+const LABEL_COLOR = 'var(--map-label)'
 
 /** The whole-garden SVG: background, beds, containers and the selected shape's resize handles. */
 export default function MapCanvas({
@@ -59,7 +61,9 @@ export default function MapCanvas({
         y={0}
         width={svgWidth}
         height={svgHeight}
-        fill="var(--gray-50)"
+        fill="var(--canvas-bg)"
+        stroke="var(--canvas-border)"
+        strokeWidth={2}
         onClick={onCanvasClick}
         style={{ cursor: creating || busy ? 'default' : 'crosshair' }}
       />
@@ -105,7 +109,7 @@ export default function MapCanvas({
               height={h}
               fill={BED_COLOR}
               fillOpacity={isSelected ? 1 : 0.85}
-              stroke={isSelected ? 'var(--gray-800)' : 'none'}
+              stroke={isSelected ? 'var(--canvas-select)' : 'none'}
               strokeWidth={2}
             />
             <text
@@ -114,7 +118,7 @@ export default function MapCanvas({
               textAnchor="middle"
               dominantBaseline="middle"
               fontSize={10}
-              fill="#fff"
+              fill={LABEL_COLOR}
               pointerEvents="none"
             >
               {bed.name}
@@ -165,7 +169,7 @@ export default function MapCanvas({
                 r={(w + h) / 4}
                 fill={CONTAINER_COLOR}
                 fillOpacity={isSelected ? 1 : 0.85}
-                stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                stroke={isSelected ? 'var(--canvas-select)' : 'none'}
                 strokeWidth={2}
               />
             ) : (
@@ -176,7 +180,7 @@ export default function MapCanvas({
                 height={h}
                 fill={CONTAINER_COLOR}
                 fillOpacity={isSelected ? 1 : 0.85}
-                stroke={isSelected ? 'var(--gray-800)' : 'none'}
+                stroke={isSelected ? 'var(--canvas-select)' : 'none'}
                 strokeWidth={2}
               />
             )}
@@ -186,7 +190,7 @@ export default function MapCanvas({
               textAnchor="middle"
               dominantBaseline="middle"
               fontSize={10}
-              fill="#fff"
+              fill={LABEL_COLOR}
               pointerEvents="none"
             >
               {c.name}
@@ -198,7 +202,7 @@ export default function MapCanvas({
                 textAnchor="middle"
                 dominantBaseline="middle"
                 fontSize={8}
-                fill="#fff"
+                fill={LABEL_COLOR}
                 pointerEvents="none"
               >
                 {c.plant_name}
@@ -220,8 +224,8 @@ export default function MapCanvas({
               y={hy - HANDLE_SIZE / 2}
               width={HANDLE_SIZE}
               height={HANDLE_SIZE}
-              fill="#fff"
-              stroke="var(--gray-800)"
+              fill="var(--handle-fill)"
+              stroke="var(--handle-stroke)"
               strokeWidth={1.5}
               style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
               onClick={e => e.stopPropagation()}

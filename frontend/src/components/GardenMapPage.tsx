@@ -395,15 +395,22 @@ export default function GardenMapPage() {
 
   return (
     <div className="garden-content">
+        <div className="garden-header garden-header-stack">
+          <h1 className="garden-title">Garden Map</h1>
+          {!loadFailed && (
+            <p className="hint">
+              {beds.length === 0 && containers.length === 0
+                ? 'Click the map to add a bed or container.'
+                : 'Click a bed or container to move, resize, or edit it, or click empty space to add.'}
+            </p>
+          )}
+        </div>
+
         {error && (
           <p className="msg msg-error" role="alert">
             {error}
           </p>
         )}
-
-        <div className="garden-header">
-          <h1>Garden Map</h1>
-        </div>
 
         {!loadFailed && (
           <>
@@ -530,11 +537,6 @@ export default function GardenMapPage() {
               </AddFlowPanel>
             )}
 
-            <p className="hint">
-              {beds.length === 0 && containers.length === 0
-                ? 'Click the map to add a bed or container.'
-                : 'Click a bed or container to move, resize, or edit it, or click empty space to add.'}
-            </p>
           </>
         )}
     </div>

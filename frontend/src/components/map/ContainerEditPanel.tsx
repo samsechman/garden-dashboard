@@ -132,7 +132,7 @@ export default function ContainerEditPanel({
         </button>
       </div>
       {editError && (
-        <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+        <p className="msg msg-error msg-compact">
           {editError}
         </p>
       )}

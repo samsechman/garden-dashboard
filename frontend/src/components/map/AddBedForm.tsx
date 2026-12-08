@@ -74,7 +74,7 @@ export default function AddBedForm({
         </button>
       </div>
       {overlapError && (
-        <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+        <p className="msg msg-error msg-compact">
           {overlapError}
         </p>
       )}

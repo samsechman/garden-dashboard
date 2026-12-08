@@ -41,6 +41,13 @@
   --plant-8: #C2CF63; /* chartreuse */
   --plant-label: var(--on-accent);
 
+  /* Garden map (SVG): beds and containers, distinct from each other, the
+     canvas and the plant fills. Labels use --map-label (>= 4.5:1 on both
+     fills at full and at the resting 0.85 opacity over --canvas-bg). */
+  --map-bed: #C2AA86;       /* earthy tan */
+  --map-container: #DB8560; /* terracotta */
+  --map-label: var(--on-accent);
+
   /* Shape */
   --radius-card: 14px;
   --radius-pill: 999px;
