@@ -7,9 +7,11 @@ import { useAsync } from '../hooks/useAsync'
 
 interface Props {
   bedId: number
+  /** The bed's name, for the Log button's accessible name. */
+  bedName: string
 }
 
-export default function MoistureWidget({ bedId }: Props) {
+export default function MoistureWidget({ bedId, bedName }: Props) {
   // The server's latest reading: null = the bed has no readings (the API
   // answers 200 null); undefined = not loaded (yet, or the load failed).
   const { data, error: loadError } = useAsync(() => getLatestReading(bedId), [bedId])
@@ -65,6 +67,7 @@ export default function MoistureWidget({ bedId }: Props) {
           className="btn-ghost moisture-log-btn"
           onClick={() => { setLogging(l => !l); setError(null) }}
           disabled={busy}
+          aria-label={logging ? `Cancel moisture log for ${bedName}` : `Log reading for ${bedName}`}
         >
           {logging ? 'Cancel' : 'Log reading'}
         </button>

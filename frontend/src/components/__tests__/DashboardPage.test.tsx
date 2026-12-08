@@ -106,7 +106,7 @@ function savedReading(pct: number): MoistureReading {
 
 // Logs a moisture reading through the bed card's inline MoistureCell.
 async function logMoisture(pct: number) {
-  fireEvent.click(screen.getByRole('button', { name: 'Log' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Log moisture for North bed' }))
   fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: String(pct) } })
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save' })))
 }

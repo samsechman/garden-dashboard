@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { login, type User } from '../api/auth'
 import { ApiError } from '../api/client'
+import LeafIcon from './LeafIcon'
 
 interface Props {
   onLogin: (user: User) => void
@@ -30,9 +31,12 @@ export default function LoginPage({ onLogin, onRegister, prefillUsername, succes
   }
 
   return (
-    <div className="page-center">
-      <div className="card">
-        <h1 className="card-title">🌱 Garden Dashboard</h1>
+    <div className="auth-page">
+      <div className="card auth-card">
+        <h1 className="auth-title">
+          <LeafIcon />
+          Garden Dashboard
+        </h1>
         <form onSubmit={handleSubmit} className="stack">
           {successMessage && <p className="msg msg-ok" role="status">{successMessage}</p>}
           {error && <p className="msg msg-error" role="alert">{error}</p>}
@@ -62,7 +66,7 @@ export default function LoginPage({ onLogin, onRegister, prefillUsername, succes
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
-        <p style={{ textAlign: 'center', fontSize: '.875rem', color: 'var(--text-muted)' }}>
+        <p className="auth-switch">
           Don't have an account?{' '}
           <button type="button" className="link-btn" onClick={onRegister} disabled={busy}>
             Create one

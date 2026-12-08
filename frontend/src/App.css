@@ -19,7 +19,56 @@ a:hover { color: var(--text); }
   align-items: center;
   justify-content: center;
   padding: 1rem;
+  /* Loading screens: muted, centered text */
+  color: var(--text-muted);
+  text-align: center;
 }
+
+/* Page heading block: h1 with an optional muted line under it */
+.page-header { display: flex; flex-direction: column; gap: var(--space-2); }
+.page-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+}
+
+/* ── Sign-in / register: a centered card on the dark page ─────────────────── */
+.auth-page {
+  flex: 1;
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6) var(--space-5);
+}
+.auth-card { width: 100%; max-width: 400px; gap: var(--space-5); }
+.auth-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+  text-align: center;
+}
+.auth-card .field input { min-height: 44px; }
+.auth-card .btn-primary { align-self: stretch; min-height: 44px; }
+.auth-switch {
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.auth-switch .link-btn {
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+  min-height: 44px;
+  padding: 0 var(--space-1);
+}
+.auth-switch .link-btn:hover:not(:disabled) { text-decoration: underline; }
 
 .content {
   max-width: 640px;
@@ -44,7 +93,14 @@ a:hover { color: var(--text); }
   gap: var(--space-2) var(--space-4);
   padding: var(--space-3) var(--space-5);
 }
-.app-title { font-weight: var(--weight-bold); font-size: var(--text-md); }
+.app-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-md);
+}
+.app-title-icon { width: 20px; height: 20px; flex-shrink: 0; color: var(--accent); }
 .app-signout { margin-left: auto; }
 
 .app-nav { display: flex; gap: var(--space-1); }
@@ -64,7 +120,16 @@ a:hover { color: var(--text); }
 .app-nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
 
 @media (max-width: 640px) {
-  .app-header { padding: var(--space-2) var(--space-5); }
+  /* Sticky on phones; it stays in the flow, so it never covers page content.
+     Its z-index sits below the bottom nav's (the nav is fixed, z-index 10). */
+  .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-2) var(--space-5);
+  }
   .app-signout { min-height: 44px; }
 
   .app-nav {
@@ -121,14 +186,7 @@ a:hover { color: var(--text); }
   flex-direction: column;
   gap: 1rem;
 }
-.card-title {
-  font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
-  color: var(--text);
-  text-align: center;
-  margin-bottom: .5rem;
-}
-.card h2 { font-size: 1.1rem; font-weight: var(--weight-semibold); color: var(--text); }
+.card h2:not(.section-label) { font-size: 1.1rem; font-weight: var(--weight-semibold); color: var(--text); }
 
 /* ── Form elements ────────────────────────────────────────────────────────── */
 .stack  { display: flex; flex-direction: column; gap: 1rem; }
@@ -225,6 +283,12 @@ a:hover { color: var(--text); }
 .msg-warn  { background: var(--warn-bg);     color: var(--warn-fg); }
 /* Inline messages inside a card section (field errors, load errors). */
 .msg-compact { padding: var(--space-2) var(--space-3); }
+/* Page-level failure: an error card */
+.msg-card {
+  border: 1px solid var(--danger-fg);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+}
 
 /* ── Garden page ──────────────────────────────────────────────────────────── */
 .garden-content {
@@ -957,9 +1021,14 @@ a:hover { color: var(--text); }
 }
 
 .rainfall-success {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
   color: var(--accent);
 }
+.rainfall-success-icon { flex-shrink: 0; }
 
 .rainfall-log-btn {
   margin-left: auto;

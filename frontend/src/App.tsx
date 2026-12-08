@@ -51,9 +51,7 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="page-center">
-        <div className="card" style={{ textAlign: 'center' }}>
-          Loading…
-        </div>
+        <p>Loading…</p>
       </div>
     )
   }

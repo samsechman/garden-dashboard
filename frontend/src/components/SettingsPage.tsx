@@ -12,16 +12,18 @@ export default function SettingsPage() {
 
   return (
     <div className="content">
-        <h1>Account Settings</h1>
+        <header className="page-header">
+          <h1 className="page-title">Settings</h1>
+          {data !== undefined && (
+            <p className="hint">Signed in as <strong>{data.username}</strong></p>
+          )}
+        </header>
         {data === undefined ? (
           // The load failed: no form, so nothing can save default values over
           // the user's real settings. Fixed wording: useAsync's text is ignored.
-          <p className="msg msg-error" role="alert">Could not load settings. Please try again.</p>
+          <p className="msg msg-error msg-card" role="alert">Could not load settings. Please try again.</p>
         ) : (
-          <>
-            <p className="hint">Signed in as <strong>{data.username}</strong></p>
-            <SettingsForm initial={data} />
-          </>
+          <SettingsForm initial={data} />
         )}
     </div>
   )

@@ -4,6 +4,8 @@ import { ApiError } from '../api/client'
 
 interface Props {
   bedId: number
+  /** The bed's name, for the Log button's accessible name. */
+  bedName: string
   onLogged: () => void
 }
 
@@ -14,7 +16,7 @@ function nowLocalInputValue(): string {
   return new Date(d.getTime() - tzOffsetMs).toISOString().slice(0, 16)
 }
 
-export default function RainfallLogForm({ bedId, onLogged }: Props) {
+export default function RainfallLogForm({ bedId, bedName, onLogged }: Props) {
   const [logging, setLogging] = useState(false)
   const [amount, setAmount] = useState('')
   const [loggedAt, setLoggedAt] = useState(nowLocalInputValue())
@@ -65,7 +67,23 @@ export default function RainfallLogForm({ bedId, onLogged }: Props) {
     <div className="dash-rainfall">
       <div className="dash-rainfall-row">
         <span className="rainfall-label">Log rainfall</span>
-        {success && !logging && <span className="rainfall-success">Logged ✓</span>}
+        {success && !logging && <span className="rainfall-success">
+            <svg
+              className="rainfall-success-icon"
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 12.5l4.5 4.5L19 7" />
+            </svg>
+            Logged
+          </span>}
         <button
           type="button"
           className="btn-ghost rainfall-log-btn"
@@ -76,6 +94,7 @@ export default function RainfallLogForm({ bedId, onLogged }: Props) {
             setSuccess(false)
           }}
           disabled={busy}
+          aria-label={logging ? `Cancel rainfall log for ${bedName}` : `Log rainfall for ${bedName}`}
         >
           {logging ? 'Cancel' : 'Log'}
         </button>
@@ -107,7 +126,7 @@ export default function RainfallLogForm({ bedId, onLogged }: Props) {
             </label>
           </div>
           {error && (
-            <p className="msg msg-error" role="alert" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+            <p className="msg msg-error msg-compact" role="alert">
               {error}
             </p>
           )}
@@ -116,7 +135,6 @@ export default function RainfallLogForm({ bedId, onLogged }: Props) {
             className="btn-primary"
             onClick={handleSubmit}
             disabled={busy}
-            style={{ alignSelf: 'flex-start' }}
           >
             {busy ? 'Saving…' : 'Save'}
           </button>

@@ -97,11 +97,13 @@ function RecommendationList({ items }: { items: FlatRec[] }) {
 
 interface MoistureCellProps {
   bedId: number
+  /** The bed's name, for the Log button's accessible name. */
+  bedName: string
   initial: MoistureSummary | null
   onLogged: () => void
 }
 
-function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
+function MoistureCell({ bedId, bedName, initial, onLogged }: MoistureCellProps) {
   // The reading just logged here, shown until the page brings a new server
   // value. Every successful dashboard fetch passes a new `initial` object, so a
   // changed prop means the server's value is current again: drop the override
@@ -164,6 +166,7 @@ function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
           className="btn-ghost moisture-log-btn"
           onClick={() => { setLogging(l => !l); setError(null) }}
           disabled={busy}
+          aria-label={logging ? `Cancel moisture log for ${bedName}` : `Log moisture for ${bedName}`}
         >
           {logging ? 'Cancel' : 'Log'}
         </button>
@@ -187,7 +190,7 @@ function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
             </span>
           </div>
           {error && (
-            <p className="msg msg-error" role="alert" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+            <p className="msg msg-error msg-compact" role="alert">
               {error}
             </p>
           )}
@@ -196,7 +199,6 @@ function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
             className="btn-primary"
             onClick={handleSubmit}
             disabled={busy}
-            style={{ alignSelf: 'flex-start' }}
           >
             {busy ? 'Saving…' : 'Save'}
           </button>
@@ -222,7 +224,7 @@ function BedSummaryCard({
         <span className="dash-bed-count">{bed.placements.length} plant{bed.placements.length !== 1 ? 's' : ''}</span>
       </div>
 
-      <MoistureCell bedId={bed.id} initial={bed.moisture} onLogged={onMoistureLogged} />
+      <MoistureCell bedId={bed.id} bedName={bed.name} initial={bed.moisture} onLogged={onMoistureLogged} />
 
       {bed.placements.length > 0 ? (
         <ul className="dash-plant-list">
@@ -273,7 +275,7 @@ export default function DashboardPage() {
 
       {/* Fixed wording in both messages: useAsync's error text is ignored. */}
       {data === undefined && (
-        <p className="msg msg-error" role="alert">Failed to load dashboard. Please refresh.</p>
+        <p className="msg msg-error msg-card" role="alert">Failed to load dashboard. Please refresh.</p>
       )}
       {/* A refetch failed while data is on screen. useAsync clears `error`
           when the next refetch starts, so this hides during a retry. */}
@@ -297,7 +299,7 @@ export default function DashboardPage() {
             {data.beds.map(bed => (
               <div key={bed.id} className="today-rain-bed">
                 <p className="today-rain-bed-name">{bed.name}</p>
-                <RainfallLogForm bedId={bed.id} onLogged={refetch} />
+                <RainfallLogForm bedId={bed.id} bedName={bed.name} onLogged={refetch} />
               </div>
             ))}
           </div>

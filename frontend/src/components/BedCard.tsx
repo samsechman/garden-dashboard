@@ -439,7 +439,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       </div>
 
       {/* ── Moisture widget ────────────────────────────────────────── */}
-      <MoistureWidget bedId={bed.id} />
+      <MoistureWidget bedId={bed.id} bedName={bed.name} />
 
       {/* ── Edit-placement panel ───────────────────────────────────── */}
       {selected && (

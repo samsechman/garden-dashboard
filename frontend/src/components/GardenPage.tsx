@@ -114,7 +114,7 @@ export default function GardenPage() {
         </div>
 
         {error && (
-          <p className="msg msg-error" role="alert">
+          <p className="msg msg-error msg-card" role="alert">
             {error}
           </p>
         )}

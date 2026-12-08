@@ -62,7 +62,7 @@ export default function SettingsForm({ initial }: Props) {
 
       {/* ── Zone ───────────────────────────────────────────────────── */}
       <section className="card">
-        <h2>Hardiness Zone</h2>
+        <h2 className="section-label">Hardiness Zone</h2>
         <p className="hint">
           All frost alerts, planting windows, and plant recommendations
           use your selected zone. Westborough, MA is Zone&nbsp;6a.
@@ -79,7 +79,7 @@ export default function SettingsForm({ initial }: Props) {
 
       {/* ── Location ───────────────────────────────────────────────── */}
       <section className="card">
-        <h2>Location</h2>
+        <h2 className="section-label">Location</h2>
         <p className="hint">
           City and state (or country) used to fetch weather data, e.g.{' '}
           <em>Westborough, MA</em> or <em>London, GB</em>. Leave blank to
@@ -100,7 +100,7 @@ export default function SettingsForm({ initial }: Props) {
 
       {/* ── OpenWeatherMap API key ──────────────────────────────────── */}
       <section className="card">
-        <h2>OpenWeatherMap API Key</h2>
+        <h2 className="section-label">OpenWeatherMap API Key</h2>
         <p className="hint">
           <strong>Optional.</strong> Your personal{' '}
           <a

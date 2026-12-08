@@ -15,6 +15,7 @@ vi.mock('../../api/moisture')
 // timers stay real.
 const NOW = new Date('2026-06-15T16:00:00Z')
 const BED_ID = 3
+const BED_NAME = 'North bed'
 
 function reading(overrides: Partial<MoistureReading> = {}): MoistureReading {
   return {
@@ -52,7 +53,7 @@ describe('MoistureWidget', () => {
 
   it('shows a loading marker, then the latest reading with its level label and age', async () => {
     vi.mocked(getLatestReading).mockResolvedValue(reading({ moisture_pct: 62 }))
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
 
     expect(screen.getByText('…')).toBeInTheDocument()
 
@@ -64,7 +65,7 @@ describe('MoistureWidget', () => {
 
   it('shows "No readings yet" when there is no reading', async () => {
     vi.mocked(getLatestReading).mockResolvedValue(null)
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
 
     expect(await screen.findByText('No readings yet')).toBeInTheDocument()
   })
@@ -75,10 +76,10 @@ describe('MoistureWidget', () => {
       reading({ id: 2, moisture_pct: 30, read_at: NOW.toISOString() }),
     )
     const user = userEvent.setup()
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
     await screen.findByText('62% — Good')
 
-    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    await user.click(screen.getByRole('button', { name: 'Log reading for North bed' }))
     fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: '30' } })
     expect(screen.getByText('30%')).toBeInTheDocument() // live preview next to the slider
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -94,10 +95,10 @@ describe('MoistureWidget', () => {
     vi.mocked(getLatestReading).mockResolvedValue(reading({ moisture_pct: 62 }))
     vi.mocked(submitReading).mockRejectedValue(new ApiError(422, 'Invalid request data.'))
     const user = userEvent.setup()
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
     await screen.findByText('62% — Good')
 
-    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    await user.click(screen.getByRole('button', { name: 'Log reading for North bed' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid request data.')
@@ -109,10 +110,10 @@ describe('MoistureWidget', () => {
     vi.mocked(getLatestReading).mockResolvedValue(null)
     vi.mocked(submitReading).mockRejectedValue(new TypeError('Failed to fetch'))
     const user = userEvent.setup()
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
     await screen.findByText('No readings yet')
 
-    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    await user.click(screen.getByRole('button', { name: 'Log reading for North bed' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to save reading.')
@@ -125,10 +126,10 @@ describe('MoistureWidget', () => {
       reading({ id: 2, moisture_pct: 30, read_at: NOW.toISOString() }),
     )
     const user = userEvent.setup()
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
     expect(screen.getByText('…')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    await user.click(screen.getByRole('button', { name: 'Log reading for North bed' }))
     fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: '30' } })
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('30% — Low')).toBeInTheDocument()
@@ -143,12 +144,12 @@ describe('MoistureWidget', () => {
 
   it('a failed load shows "Couldn\'t load moisture." rather than "No readings yet"', async () => {
     vi.mocked(getLatestReading).mockRejectedValue(new ApiError(500, 'Failed to load latest reading.'))
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
 
     expect(await screen.findByText("Couldn't load moisture.")).toBeInTheDocument()
     expect(screen.queryByText('No readings yet')).not.toBeInTheDocument()
     expect(screen.queryByText('…')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Log reading' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Log reading for North bed' })).toBeEnabled()
   })
 
   it('after a failed load, saving still works, shows the reading and clears the load error', async () => {
@@ -157,10 +158,10 @@ describe('MoistureWidget', () => {
       reading({ id: 2, moisture_pct: 80, read_at: NOW.toISOString() }),
     )
     const user = userEvent.setup()
-    render(<MoistureWidget bedId={BED_ID} />)
+    render(<MoistureWidget bedId={BED_ID} bedName={BED_NAME} />)
     await screen.findByText("Couldn't load moisture.")
 
-    await user.click(screen.getByRole('button', { name: 'Log reading' }))
+    await user.click(screen.getByRole('button', { name: 'Log reading for North bed' }))
     fireEvent.change(screen.getByLabelText('Moisture percentage'), { target: { value: '80' } })
     await user.click(screen.getByRole('button', { name: 'Save' }))
 

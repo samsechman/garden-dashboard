@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import LeafIcon from './LeafIcon'
 
 interface Props {
   onLogout: () => void
@@ -29,7 +30,10 @@ export default function AppShell({ onLogout }: Props) {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <span className="app-title">🌱 Garden Dashboard</span>
+        <span className="app-title">
+          <LeafIcon />
+          Garden Dashboard
+        </span>
         <nav aria-label="Main" className="app-nav">
           {NAV_ITEMS.map(item => (
             <NavLink
