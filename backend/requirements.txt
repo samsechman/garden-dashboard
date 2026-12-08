@@ -1,4 +1,4 @@
-# Dependencies pinned on 2025-06-17 against Python 3.14
+# All versions are pinned. pip-audit -r requirements.txt last ran clean on 2026-12-08.
 # Python 3.11+ required (Raspberry Pi OS Bookworm ships 3.11)
 # To update: pip install --upgrade <package> then pin new version here
 
@@ -17,7 +17,7 @@ python-dotenv==1.2.2
 
 # Authentication and cryptography
 bcrypt==5.0.0
-PyJWT==2.15.1          # HS256 only; no [crypto] extra needed
+PyJWT==2.15.1          # HMAC algorithms only (HS256 default; HS384/HS512 allowed); no [crypto] extra needed
 cryptography==50.0.0
 
 # Rate limiting

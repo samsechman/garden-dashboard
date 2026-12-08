@@ -88,7 +88,7 @@ async def fetch_weather(
         icon=curr["weather"][0]["icon"],
     )
 
-    # ── Parse daily forecast (index 0 = today, 1-7 = next 7 days) ─────────
+    # ── Parse daily forecast: first 7 days (index 0 = today, 1-6 = next 6) ─
     forecast: list[ForecastDay] = []
     for day in oc["daily"][:7]:
         day_date = datetime.fromtimestamp(day["dt"], tz=timezone.utc).date()

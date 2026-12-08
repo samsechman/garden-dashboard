@@ -20,7 +20,7 @@ class ForecastDay(BaseModel):
     icon: str
     frost_risk: bool
     heat_risk: bool
-    precip_mm: float = 0.0  # actual precipitation in mm (0.0 on dry days)
+    precip_mm: float = 0.0  # forecast precipitation in mm (0.0 when none forecast)
     pop: float = 0.0        # probability of precipitation, 0.0–1.0, from OWM
 
 

@@ -19,6 +19,7 @@ A self-hosted garden management web app designed to run on a Raspberry Pi. Track
 11. [Local Development Setup](#11-local-development-setup)
 12. [Deployment](#12-deployment)
 13. [Known Limitations & Future Work](#13-known-limitations--future-work)
+14. [License](#14-license)
 
 ---
 
@@ -88,8 +89,8 @@ graph TD
 ### Why this structure
 
 - **Single-process, single-worker** — appropriate for a home Pi serving 1–5 users; no need for a Redis cache, message queue, or load balancer.
-- **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`backend/app/database.py:11`).
-- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) that must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`frontend/vite.config.ts:9`).
+- **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`_set_sqlite_pragma` in `backend/app/database.py`).
+- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) that must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`server.proxy` in `frontend/vite.config.ts`).
 - **Hash-based routing** — the SPA uses `react-router-dom` with `HashRouter` (mounted in `main.tsx`). Routes in `App.tsx`: `/` (Dashboard), `/garden`, `/garden-map`, `/settings`; any other path redirects to `/`. URLs look like `/#/garden`, so reload and the browser's back/forward buttons work. Auth gating still lives in `App.tsx`: while `GET /auth/me` is pending it shows "Loading…", and when logged out it shows the login/register screens (which are not routes) whatever the URL. After login the app always lands on the dashboard; returning to the previously requested page is a possible future improvement. `HashRouter` was chosen because the path after `#` never reaches the server, so the web server needs no "serve `index.html` for unknown paths" rule; `BrowserRouter` would give cleaner URLs but needs that rule.
 
 ---
@@ -107,14 +108,14 @@ graph TD
 | **Alembic** | 1.18.4 | Schema migrations; `render_as_batch=True` for SQLite ALTER TABLE compatibility |
 | **Pydantic** | 2.13.4 | Request/response validation and serialisation; v2 `field_validator`/`model_validator` |
 | **pydantic-settings** | 2.14.2 | Loads `.env` into typed `Settings` object with startup validation |
-| **python-dotenv** | 1.2.2 | `.env` parsing for `rotate_keys.py` and migration env |
+| **python-dotenv** | 1.2.2 | `.env` parsing in `rotate_keys.py`; also used by pydantic-settings to read `.env`. The Alembic migration env does not use it directly: `migrations/env.py` reads `DATABASE_URL` from `Settings` |
 | **bcrypt** | 5.0.0 | Password hashing; `gensalt()` generates a fresh salt per hash |
-| **PyJWT** | 2.15.1 | JWT encode/decode (HS256 only, algorithm never taken from the token); `decode_access_token` raises `JWTError` (PyJWT's `PyJWTError`) on expiry |
-| **cryptography** | 49.0.0 | Provides `Fernet` (AES-128-CBC + HMAC-SHA256) for at-rest API key encryption |
+| **PyJWT** | 2.15.1 | JWT encode/decode. `JWT_ALGORITHM` may be HS256, HS384 or HS512 (validated at startup; default HS256); the algorithm is never taken from the token; `decode_access_token` raises `JWTError` (PyJWT's `PyJWTError`) on expiry |
+| **cryptography** | 50.0.0 | Provides `Fernet` (AES-128-CBC + HMAC-SHA256) for at-rest API key encryption |
 | **slowapi** | 0.1.10 | Per-IP HTTP rate limiting (`Limiter` + `SlowAPIMiddleware`); no-op when `ENV=test` |
 | **httpx** | 0.28.1 | Async HTTP client for OpenWeatherMap calls; also the test client via Starlette |
-| **pytest** | 9.1.0 | Test runner |
-| **pytest-asyncio** | 1.4.0 | `asyncio_mode = auto` — all `async def` tests run under asyncio |
+| **pytest** | 9.1.0 | Test runner (in `requirements-dev.txt`, not `requirements.txt`) |
+| **pytest-asyncio** | 1.4.0 | `asyncio_mode = auto` — all `async def` tests run under asyncio (in `requirements-dev.txt`, not `requirements.txt`) |
 
 ### Frontend
 
@@ -138,6 +139,8 @@ graph TD
 | **eslint-plugin-react-hooks** | 7.1.1 | Hook rules (deps, ordering, immutability) |
 | **eslint-plugin-react-refresh** | 0.5.2 | Fast-refresh safety rules |
 
+**Tooling.** `.nvmrc` (Node 24) and `.python-version` (Python 3.11, the Pi target) at the repo root pin the versions CI uses; `nvm use` and pyenv/uv read them locally.
+
 No state management library (Zustand, Redux, etc.) is used. Each page component manages its own state. A small shared hook, `src/hooks/useAsync.ts`, handles load-on-mount data fetching (loading/error/data, `refetch()`, and dropping results from superseded or unmounted requests); `DashboardPage`, `SettingsPage`, `WeatherWidget` and `MoistureWidget` use it, while `GardenPage`, `GardenMapPage` and `FertilizerLogPanel` still fetch by hand (see §5, Frontend architecture).
 
 ---
@@ -149,9 +152,17 @@ No state management library (Zustand, Redux, etc.) is used. Each page component 
 ```
 garden-dashboard/
 ├── README.md
+├── LICENSE                          # MIT license
 ├── .gitignore
-├── CODE_REVIEW_REPORT.md            # Point-in-time code review notes
-├── ENGINEERING_ANALYSIS.md          # Point-in-time engineering analysis notes
+├── .nvmrc                           # Node major version (24) for nvm and CI
+├── .python-version                  # Python version (3.11, the Pi target) for pyenv/uv and CI
+├── .github/
+│   ├── workflows/ci.yml             # CI: backend, frontend, e2e and audit jobs (see Section 10)
+│   └── dependabot.yml               # Weekly pip / npm / GitHub Actions updates, minor+patch grouped
+├── docs/
+│   └── archive/
+│       ├── CODE_REVIEW_REPORT.md    # Historical code review notes (earlier commit; may not match the code)
+│       └── ENGINEERING_ANALYSIS.md  # Historical engineering analysis (earlier commit; may not match the code)
 │
 ├── backend/
 │   ├── app/
@@ -270,7 +281,10 @@ garden-dashboard/
 │   │   ├── test_containers.py       # /containers API CRUD and ownership
 │   │   ├── test_geometry.py         # Pure geometry helpers (rect/circle overlap, bounds)
 │   │   ├── test_canvas_collision.py # Bed/container collision on create + update, cross-user
-│   │   └── test_rate_limiting.py    # Login/register/global limits, CORS on 429
+│   │   ├── test_rate_limiting.py    # Login/register/global limits, CORS on 429
+│   │   ├── test_config_jwt_algorithm.py  # JWT_ALGORITHM validation: only HS256/HS384/HS512 accepted
+│   │   ├── test_jwt_characterization.py  # Pins JWT create/decode/get_current_user behavior (hand-built tokens)
+│   │   └── test_logging.py          # httpx/httpcore loggers stay at WARNING (no API key in logged URLs)
 │   │
 │   ├── deploy/
 │   │   ├── garden.service           # systemd unit file for the app (uvicorn, TLS, hardening)
@@ -279,7 +293,7 @@ garden-dashboard/
 │   ├── backup_db.py                 # VACUUM INTO snapshot + .env → gzip archive; prunes to 14
 │   ├── rotate_keys.py               # Three-phase Fernet key rotation CLI
 │   ├── requirements.txt             # Pinned Python dependencies
-│   ├── requirements-dev.txt         # Dev-only extras (pip-audit); includes requirements.txt
+│   ├── requirements-dev.txt         # Dev-only: pytest, pytest-asyncio and pip-audit; includes requirements.txt via -r
 │   ├── alembic.ini                  # Alembic config (DATABASE_URL loaded dynamically)
 │   ├── pytest.ini                   # testpaths=tests, asyncio_mode=auto
 │   ├── .env.example                 # Template for .env; all vars documented inline
@@ -367,8 +381,7 @@ garden-dashboard/
     │   │       └── BedCard.resizeHandles.test.tsx  # Regression: handles re-attach after Width/Height is cleared and retyped
     │   ├── test/
     │   │   └── setup.ts             # Vitest setup: jest-dom matchers + RTL cleanup
-    │   └── assets/                  # hero.png, react.svg, vite.svg
-    ├── public/                      # favicon.svg, icons.svg (served as-is)
+    ├── public/                      # favicon.svg (served as-is)
     ├── index.html                   # Vite entry point
     ├── e2e/                         # Playwright smoke suite (npm run e2e); not collected by Vitest
     │   ├── global-setup.ts          # Throwaway backend + temp DB, Vite on :5174, register/login once
@@ -381,7 +394,7 @@ garden-dashboard/
     ├── tsconfig.json                # Project references root
     ├── tsconfig.app.json            # App compiler options (src/)
     ├── tsconfig.node.json           # Compiler options for vite.config.ts, playwright.config.ts and e2e/
-    ├── .env.example                 # Optional VITE_API_URL override for the dev proxy
+    ├── .env.example                 # Documents API_PROXY_TARGET (dev proxy target; default http://localhost:8000; also set by the e2e suite)
     ├── README.md                    # Vite template readme (not project documentation)
     ├── package.json                 # React 19, TypeScript 6, Vite 8, Vitest 4
     └── dist/                        # Production build output (gitignored)
@@ -434,7 +447,7 @@ The module-level singleton `settings = Settings()` is imported everywhere. If an
 
 ### `app/auth/jwt_utils.py` — JWT
 
-Tokens contain `sub` (user ID as string), `ver` (the user's `token_version`), `exp`, `iat`, and `type: "access"`; `exp`, `sub` and `ver` are required on decode. Algorithm is HS256; expiry defaults to 60 minutes. `decode_access_token` (PyJWT) raises `JWTError` (an alias of `jwt.PyJWTError`) on invalid signature or expiry; the caller (`dependencies/auth.py`) catches it and raises HTTP 401.
+Tokens contain `sub` (user ID as string), `ver` (the user's `token_version`), `exp`, `iat`, and `type: "access"`; `exp`, `sub` and `ver` are required on decode. Only HMAC algorithms are used: HS256 by default, HS384 or HS512 if `JWT_ALGORITHM` is set (validated at startup); the algorithm is never taken from the token. Expiry defaults to 60 minutes. `decode_access_token` (PyJWT) raises `JWTError` (an alias of `jwt.PyJWTError`) on invalid signature or expiry; the caller (`dependencies/auth.py`) catches it and raises HTTP 401.
 
 ### `app/middleware/security_headers.py` — Security headers
 
@@ -471,14 +484,14 @@ All functions are pure: they take data as arguments, return `list[Recommendation
 
 `get_recommendations_for_user` loads beds + placements + plants in a single `selectinload` query, then calls `_latest_moisture_per_bed`, `_recent_rainfall_per_bed`, and `_latest_fertilizer_per_placement` (each uses a grouped-query for O(1) round trips regardless of record count), then fetches weather. `_recent_rainfall_per_bed` sums `RainfallLog.rainfall_in` per bed over the trailing `engine.RAINFALL_LOOKBACK_DAYS` window (imported from the engine rather than hardcoded) and returns a `{bed_id: total_inches}` map; beds with no logs in the window are simply absent, and callers default to `0.0`. `compute_recommendations` is the pure combiner that calls `engine.generate_recommendations` per placement, passing each bed's `recent_rainfall_in` total alongside moisture, fertilizer history, and forecast.
 
-`GET /dashboard` reuses `compute_recommendations` directly to avoid a second round of DB queries — it fetches all the same data in parallel with the dashboard bed query.
+`GET /dashboard` reuses `compute_recommendations` directly to avoid a second round of DB queries: it runs the bed query and the grouped moisture, fertilizer and rainfall queries first, then awaits the forecast, and passes all of it to `compute_recommendations`.
 
 ### `app/weather/` — Weather subsystem
 
-Key resolution priority (in `service.py`):
-1. User's personal OWM key, decrypted from `users.encrypted_api_key` via Fernet
-2. Server-level `OPENWEATHER_API_KEY` from `.env`
-3. `None` → returns `WeatherResponse(available=False, reason="no_key")`
+`get_weather_for_user` (in `service.py`) checks, in this order:
+1. The in-process cache: a hit is returned as-is
+2. The user's location: if none is set → `WeatherResponse(available=False, reason="no_location")`
+3. The API key (`_resolve_api_key`): the user's personal OWM key, decrypted from `users.encrypted_api_key` via Fernet, else the server-level `OPENWEATHER_API_KEY` from `.env`; if neither → `WeatherResponse(available=False, reason="no_key")`
 
 `owm.py` makes two sequential calls: geocoding API (location string → lat/lon) then One Call 3.0 (current + 8-day daily). All outbound requests carry HMAC signing headers via `_signer` (though OWM ignores them — the signing discipline is applied uniformly to all external calls). The timeout is 10 s. Any exception is caught by the service layer and returned as `available=False, reason="api_error"`.
 
@@ -486,7 +499,7 @@ Key resolution priority (in `service.py`):
 
 On the frontend, `WeatherWidget.tsx` renders the current conditions plus a 7-day forecast strip. It shows a frost-alert banner when `frost_alert` is set and a separate, warm-coloured heat-alert banner when `heat_alert` is set, each quoting the relevant zone threshold. Each forecast card carries a `frost risk` badge, a `heat risk` badge, or both (a day can trip both flags), and shows that day's precipitation — `precip_mm` converted to inches alongside `pop` as a percentage — only when `precip_mm > 0` or `pop >= 0.2`.
 
-Rainfall is logged from the dashboard: each bed's summary card renders a `RainfallLogForm` (amount in inches plus an optional date/time that defaults to the current time each time the form is opened) which `POST`s to `/beds/{bed_id}/rainfall`. On success it re-fetches `/dashboard`, so a logged rain event can immediately flip a `"water"` recommendation to `"no_water_rain"`. Note that the moisture logger on the same card does *not* trigger that refresh — it only updates its own badge, so recommendations go stale until the next page load (see [Known Limitations](#13-known-limitations--future-work)).
+Rainfall is logged from the dashboard's own "Rainfall" section, which renders one `RainfallLogForm` per bed (amount in inches plus an optional date/time that defaults to the current time each time the form is opened); it `POST`s to `/beds/{bed_id}/rainfall`. On success it re-fetches `/dashboard`, so a logged rain event can immediately flip a `"water"` recommendation to `"no_water_rain"`. Moisture logging refreshes the dashboard too: the `MoistureCell` on each bed's summary card calls its `onLogged` callback (the dashboard's `refetch`) after a reading is saved, so recommendations reflect the new reading.
 
 ### `app/sensors/` — Sensor abstraction
 
@@ -566,6 +579,7 @@ is_active            BOOLEAN     NOT NULL DEFAULT TRUE
 encrypted_api_key    TEXT        NULLABLE        -- Fernet(personal OWM key); never returned to client
 failed_login_attempts INTEGER   NOT NULL DEFAULT 0
 locked_until         DATETIME    NULLABLE        -- UTC; NULL when not locked
+token_version        INTEGER     NOT NULL DEFAULT 0  -- embedded in JWTs as `ver`; incremented on logout
 created_at           DATETIME    NOT NULL
 ```
 
@@ -835,7 +849,7 @@ Containers are freestanding pots/planters — not tied to any Bed. They have the
 
 **`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, heat_alert: bool, heat_threshold_f: float, cached_at: datetime|null}`.
 
-**`ForecastDay`**: `{date: str, min_f: float, max_f: float, description: str, icon: str, frost_risk: bool, heat_risk: bool, precip_mm: float, pop: float}`. `precip_mm` is the day's actual precipitation in mm (0.0 on dry days); `pop` is OWM's probability of precipitation (0.0–1.0).
+**`ForecastDay`**: `{date: str, min_f: float, max_f: float, description: str, icon: str, frost_risk: bool, heat_risk: bool, precip_mm: float, pop: float}`. `precip_mm` is the day's forecast precipitation in mm (0.0 when none is forecast); `pop` is OWM's probability of precipitation (0.0–1.0).
 
 `frost_alert` is `true` if `current.temp_f <= frost_threshold_f` OR any of the next 3 forecast days has `frost_risk: true` (`frost_risk` is `min_f < frost_threshold_f`).
 
@@ -895,7 +909,7 @@ All login failures return the identical error message `"Invalid credentials."` r
 
 ### Token
 
-JWTs are HS256-signed with `JWT_SECRET_KEY`. Payload: `{"sub": "<user_id>", "ver": <token_version>, "exp": ..., "iat": ..., "type": "access"}`. Default expiry: 60 minutes.
+JWTs are signed with `JWT_SECRET_KEY` using an HMAC algorithm only: HS256 by default, HS384 or HS512 if `JWT_ALGORITHM` is set (validated at startup). The algorithm is never taken from the token. Payload: `{"sub": "<user_id>", "ver": <token_version>, "exp": ..., "iat": ..., "type": "access"}`. Default expiry: 60 minutes.
 
 ### Session handling (frontend)
 
@@ -923,16 +937,16 @@ Because there is no client-readable token, auth state is established on mount: `
 
 All external input passes through Pydantic v2 schemas before reaching any router logic:
 - String fields have explicit `min_length`, `max_length`, and `Field(...)` constraints
-- `username` is validated against `r"[A-Za-z0-9_-]+"` (no spaces, no special chars) (`backend/app/schemas/auth.py:19`)
+- `username` is validated against `r"[A-Za-z0-9_-]+"` (no spaces, no special chars) (`RegisterRequest.validate_username` in `backend/app/schemas/auth.py`)
 - `password` is capped at 128 characters on both register and login to prevent DoS via bcrypt with long inputs
-- `moisture_pct` is `ge=0.0, le=100.0` (`backend/app/schemas/moisture.py:8`)
-- `rainfall_in` is `ge=0.0` (`backend/app/schemas/rainfall.py:8`)
+- `moisture_pct` is `ge=0.0, le=100.0` (`MoistureCreate` in `backend/app/schemas/moisture.py`)
+- `rainfall_in` is `ge=0.0` (`RainfallLogCreate` in `backend/app/schemas/rainfall.py`)
 - `x_inches`/`y_inches` are `ge=0.0`; `width_inches`/`height_inches` are `gt=0.0`; `shape` is validated against `{"rectangle", "circle"}`
 - `zone` is validated against `VALID_ZONES` (the 18 valid USDA zone strings)
 - `api_key` is capped at 256 characters; `location` at 200 characters
 - `read_at`/`logged_at` must not be more than 5 minutes in the future
 
-Validation errors return HTTP 422 with the generic body `{"detail": "Invalid request data."}`. The raw Pydantic error (which includes the submitted value in `input`) is stripped before logging (`backend/app/main.py:79`).
+Validation errors return HTTP 422 with the generic body `{"detail": "Invalid request data."}`. The raw Pydantic error (which includes the submitted value in `input`) is stripped before logging (`validation_error_handler` in `backend/app/main.py`).
 
 ### SQL injection protection
 
@@ -956,7 +970,7 @@ Applied by `SecurityHeadersMiddleware` on every HTTP response including 500s:
 | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | 2-year HSTS; browsers refuse plain HTTP after first visit |
 | `Referrer-Policy` | `no-referrer` | No referrer header on cross-origin requests |
 
-The middleware catches unhandled exceptions and returns a generic 500 response *with security headers* (`backend/app/middleware/security_headers.py:49`). This matters because FastAPI's `ServerErrorMiddleware` sits outside the middleware stack and would bypass header injection.
+The middleware catches unhandled exceptions and returns a generic 500 response *with security headers* (`SecurityHeadersMiddleware.__call__` in `backend/app/middleware/security_headers.py`). This matters because FastAPI's `ServerErrorMiddleware` sits outside the middleware stack and would bypass header injection.
 
 ### Error response sanitisation
 
@@ -967,11 +981,11 @@ The middleware catches unhandled exceptions and returns a generic 500 response *
 
 ### Account lockout (brute force protection)
 
-After 5 consecutive failed login attempts, `locked_until` is set to `now + 15 minutes`. Subsequent login attempts (including correct passwords) return 401 until the lock expires. The lock check runs *before* `verify_password`, so the failure counter does not increment while the account is locked (`backend/app/routers/auth.py:65`).
+After 5 consecutive failed login attempts, `locked_until` is set to `now + 15 minutes`. Subsequent login attempts (including correct passwords) return 401 until the lock expires. The lock check runs *before* `verify_password`, so the failure counter does not increment while the account is locked (`login` in `backend/app/routers/auth.py`).
 
 ### Timing attack prevention
 
-`dummy_verify(password)` (`backend/app/auth/hashing.py:16`) runs a full bcrypt comparison against `_DUMMY_HASH` (computed once at module load) when the username is not found. This ensures that the "user not found" path takes approximately the same time as the "user found, wrong password" path, preventing username enumeration via response timing.
+`dummy_verify(password)` (`backend/app/auth/hashing.py`) runs a full bcrypt comparison against `_DUMMY_HASH` (computed once at module load) when the username is not found. This ensures that the "user not found" path takes approximately the same time as the "user found, wrong password" path, preventing username enumeration via response timing.
 
 ### Secrets management
 
@@ -991,19 +1005,19 @@ Per-user OWM API keys are encrypted at rest using `cryptography.fernet.MultiFern
 
 ### HMAC-SHA256 request signing
 
-`RequestSigner` is used for all outbound OWM HTTP requests (`backend/app/weather/service.py:28`). The signing headers bind the method, timestamp (±60 s window), endpoint path, key ID, and a 16-byte random nonce. Constant-time `hmac.compare_digest` is used for the HMAC comparison. Nonces are stored and replays are rejected. The `require_signed_request(signer)` FastAPI dependency (`backend/app/dependencies/signing.py`) can protect inbound endpoints (e.g. for a future sensor push API).
+`RequestSigner` is used for all outbound OWM HTTP requests (the module-level `_signer` in `backend/app/weather/service.py`). The signing headers bind the method, timestamp (±60 s window), endpoint path, key ID, and a 16-byte random nonce. Constant-time `hmac.compare_digest` is used for the HMAC comparison. Nonces are stored and replays are rejected. The `require_signed_request(signer)` FastAPI dependency (`backend/app/dependencies/signing.py`) can protect inbound endpoints (e.g. for a future sensor push API).
 
 ### TLS enforcement (production)
 
 Two layers:
 1. `Settings.validate_production_requirements` (pydantic `model_validator`) raises `ValidationError` at startup if `ENV=production` and either SSL path is empty.
-2. `check_production_https(settings)` (`backend/app/startup.py:16`) checks that the cert files actually *exist on disk* before the server accepts connections.
+2. `check_production_https(settings)` (`backend/app/startup.py`) checks that the cert files actually *exist on disk* before the server accepts connections.
 
 In production, uvicorn is launched with `--ssl-certfile` and `--ssl-keyfile` by the systemd unit.
 
 ### Log sanitisation
 
-`_SensitiveDataFilter` (`backend/app/logging_config.py:13`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted. Free-form message text is not scrubbed, so `setup_logging()` also pins the `httpx` and `httpcore` loggers to WARNING regardless of `LOG_LEVEL`: at INFO they log full request URLs, which for OpenWeatherMap include the `appid` API key and the location query (covered by `tests/test_logging.py`).
+`_SensitiveDataFilter` (`backend/app/logging_config.py`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted. Free-form message text is not scrubbed, so `setup_logging()` also pins the `httpx` and `httpcore` loggers to WARNING regardless of `LOG_LEVEL`: at INFO they log full request URLs, which for OpenWeatherMap include the `appid` API key and the location query (covered by `tests/test_logging.py`).
 
 ### Logging configuration
 
@@ -1035,7 +1049,7 @@ User=garden              # runs as unprivileged garden service account
 
 ### Dependency vulnerability posture
 
-All Python dependencies are pinned in `requirements.txt` (last pinned 2025-06-17). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. No automated CI-based scanning (e.g. Dependabot) is configured yet.
+All Python dependencies are pinned to exact versions: runtime packages in `requirements.txt`, test and audit tools in `requirements-dev.txt`. `pip-audit -r requirements.txt` and `npm audit --omit=dev` were last run on 2026-12-08 and reported no known vulnerabilities in the runtime dependencies; the full `npm audit` (dev dependencies included) also reported 0 that day. The CI `audit` job re-runs both runtime audits on every push and pull request (see [Continuous integration](#continuous-integration)). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. No automated CI-based scanning (e.g. Dependabot) is configured yet.
 
 ### HTTP rate limiting
 
@@ -1062,7 +1076,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
-**Total collected**: **675 tests** across 22 test files.
+**Total collected**: **735 tests** across 25 test files.
 
 **Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
 
@@ -1094,6 +1108,9 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 | `test_heat.py` | `heat_threshold_f` per zone tier (3–11), "3a"/"3b" map to same threshold, default on parse failure |
 | `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
 | `test_models.py` | ORM model field integrity |
+| `test_config_jwt_algorithm.py` | `Settings.JWT_ALGORITHM` validation: HS256 (default), HS384 and HS512 accepted; any other algorithm rejected at startup |
+| `test_jwt_characterization.py` | Characterization of `create_access_token` / `decode_access_token` / `get_current_user` with hand-built tokens (no JWT library): issued claims and header, expiry with no leeway, tampered/malformed/other-secret tokens, token version, a different HMAC algorithm and `alg: none` rejected, required and malformed claims, legacy tokens |
+| `test_logging.py` | `setup_logging` keeps the `httpx`/`httpcore` loggers at WARNING whatever `LOG_LEVEL` is, so OWM URLs carrying the API key are never logged |
 
 ### Running backend tests
 
@@ -1101,7 +1118,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt  # pytest + pytest-asyncio (once per venv)
-pytest                    # run all 677 tests
+pytest                    # run all 735 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
@@ -1148,7 +1165,7 @@ npm run test:watch        # re-run on change (vitest)
 
 ### End-to-end smoke tests
 
-Three Playwright specs in `frontend/e2e/` drive the real app in Chromium at a 390x844 phone viewport: the Today screen after login (heading, bottom navigation, section labels, weather fallback), dragging a bed on the Garden Map with real mouse input (it stays selected, Save persists the new X/Y, reload shows it), and logging soil moisture from a dashboard bed card (the reading shows and the dashboard is refetched). The global setup starts a separate backend from `backend/.venv` on port 8765 with its working directory and SQLite file in a fresh temp directory (so `backend/.env`, `garden.db`, logs and backups are never touched), plus a Vite dev server on port 5174 proxying `/api` to it via `API_PROXY_TARGET`. It registers and logs in a fresh account once through the real UI with a random password, saves the cookies for all tests, and deletes the temp directory and session on teardown. No weather key is set, so no third-party calls are made. It refuses to start if either port is in use.
+Three Playwright specs in `frontend/e2e/` drive the real app in Chromium at a 390x844 phone viewport: the Today screen after login (heading, bottom navigation, section labels, weather fallback), dragging a bed on the Garden Map with real mouse input (it stays selected, Save persists the new X/Y, reload shows it), and logging soil moisture from a dashboard bed card (the reading shows and the dashboard is refetched). The global setup starts a separate backend on port 8765 with `backend/.venv/bin/python`, or with the interpreter named by the `E2E_PYTHON` environment variable (an absolute path to a Python that has `backend/requirements.txt` installed; CI sets it), with its working directory and SQLite file in a fresh temp directory (so `backend/.env`, `garden.db`, logs and backups are never touched), plus a Vite dev server on port 5174 proxying `/api` to it via `API_PROXY_TARGET`. It registers and logs in a fresh account once through the real UI with a random password, saves the cookies for all tests, and deletes the temp directory and session on teardown. No weather key is set, so no third-party calls are made. It refuses to start if either port is in use.
 
 ```bash
 cd frontend
@@ -1157,6 +1174,37 @@ npm run e2e                       # 3 tests; reports in playwright-report/, fail
 ```
 
 **Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; in component tests that use user-event, fake only the clock with `vi.useFakeTimers({ toFake: ['Date'] })` so user-event's own timers keep running. Build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file (see `LoginPage.test.tsx`). For datetime-local and range inputs, set the value with `fireEvent.change` rather than typing. **Components that fetch on mount** use the same `vi.mock()` of the API module, reset with `vi.resetAllMocks()` in `beforeEach`; each test sets the mount call's result (`mockResolvedValue`/`mockRejectedValue`), asserts the loading state synchronously right after `render`, then `await`s a `findBy*` query for the loaded state before interacting, so no state update lands outside `act()` (see `MoistureWidget.test.tsx`). **Canvas tests** mock `interactjs` with a recording fake (each `draggable()` call stores the node, its listeners and an `unset()` spy; see `useResizeGesture.test.tsx`) and drive gestures by calling those listeners inside `act()`. They stub `SVGElement.prototype.getBoundingClientRect` to report each element's own `width`/`height` attributes at `(0, 0)`, since jsdom reports zero size; that makes the screen-to-SVG scale 1, so expected inches can be hand-computed (written in comments next to each expectation). Characterization tests that pin down behavior which may be a bug are marked with a `// CURRENT BEHAVIOR, possibly a bug:` comment, so a later fix knows to flip them.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request against `main`, with a read-only token; a newer run on the same branch or PR cancels the one in progress. Four jobs run on `ubuntu-latest`, each with a 15-minute timeout (e2e: 20):
+
+- **backend**: Python from `.python-version` (3.11), `pip install -r backend/requirements-dev.txt`, then `pytest` in `backend/`.
+- **frontend**: Node from `.nvmrc` (24); in `frontend/`: `npm ci`, `npx eslint .`, `npm run build`, `npx vitest run`.
+- **e2e**: runs after backend and frontend pass. Installs `backend/requirements.txt` and the frontend packages, runs `npx playwright install --with-deps chromium`, then `npm run e2e` with `E2E_PYTHON` set to that Python. It uses the same global setup as a local run: a throwaway backend whose SQLite database, logs and backups live in a temp directory, no `.env`, and no weather key. On failure, `playwright-report/` and `test-results/` are uploaded as an artifact kept for 7 days.
+- **audit**: `pip-audit -r backend/requirements.txt` and `npm audit --omit=dev` (in `frontend/`), failing on any finding. No other job depends on it, so a new advisory does not block the tests.
+
+`.github/dependabot.yml` opens weekly update pull requests for pip (`backend/`), npm (`frontend/`) and GitHub Actions, with minor and patch updates grouped per ecosystem.
+
+To run each job's commands locally, from the repo root with the backend venv active:
+
+```bash
+# backend
+pip install -r backend/requirements-dev.txt
+(cd backend && pytest)
+
+# frontend
+(cd frontend && npm ci && npx eslint . && npm run build && npx vitest run)
+
+# e2e (uses backend/.venv by default; E2E_PYTHON picks another interpreter)
+(cd frontend && npx playwright install chromium && E2E_PYTHON="$(command -v python)" npm run e2e)
+
+# audit
+pip-audit -r backend/requirements.txt
+(cd frontend && npm audit --omit=dev)
+```
+
+`--with-deps` is left out locally: it installs Linux system packages with `sudo`, which only the CI runner needs.
 
 ---
 
@@ -1169,6 +1217,8 @@ npm run e2e                       # 3 tests; reports in playwright-report/, fail
 | Python | 3.11+ |
 | Node.js | 24 LTS recommended (build and tests run on v24.15.0); minimum 20.19, 22.12, or 24+ (Vite 8, Vitest 4, React Router 7) |
 | npm | 9+ |
+
+The repo root pins the versions CI uses: `.nvmrc` (Node 24; run `nvm use`) and `.python-version` (Python 3.11, the Raspberry Pi OS Bookworm version; read by pyenv and uv). Newer Python versions work for development.
 
 ### 1 — Clone and configure
 
@@ -1215,7 +1265,7 @@ npm install
 npm run dev     # Vite dev server on http://localhost:5173
 ```
 
-`vite.config.ts` proxies `/api/*` → `http://localhost:8000/*` (stripping the `/api` prefix). Open `http://localhost:5173` in a browser.
+`vite.config.ts` proxies `/api/*` → `http://localhost:8000/*` (stripping the `/api` prefix). To point the proxy elsewhere, set the `API_PROXY_TARGET` environment variable in the shell (see `frontend/.env.example`); the e2e suite uses it for its throwaway backend. Open `http://localhost:5173` in a browser.
 
 ### 4 — Running the test suite
 
@@ -1223,7 +1273,7 @@ npm run dev     # Vite dev server on http://localhost:5173
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt   # test tools are not in requirements.txt
-pytest          # all 677 tests; no .env required
+pytest          # all 735 tests; no .env required
 ```
 
 ```bash
@@ -1576,8 +1626,6 @@ python backup_db.py
 - The dashboard's refresh note uses the red `msg-error` class with `role="status"`.
 - The text "✕" is still the content of `BedCard`'s error-dismiss button and `FertilizerLogPanel`'s delete button; replace it with an inline SVG icon (`aria-hidden`) per the Conventions.
 - `FertilizerLogPanel`'s "Delete this log entry" button doesn't name the entry it acts on.
-- `backend/app/schemas/weather.py:23` describes `precip_mm` as "actual precipitation", but the value comes from the forecast. Comment only; fix before publishing.
-- `frontend/src/assets/` still holds the Vite template files `hero.png`, `react.svg` and `vite.svg`. Nothing in `src/` or `index.html` references them: unused template files, removable.
 - `MoistureCell` edge case: if the server's moisture is `null` both before and after logging, the logged value stays shown until a non-null reading arrives.
 - `SettingsForm` keeps an unneeded `data?.has_api_key` optional chain.
 - `GardenPage` hides `WeatherWidget` after a failed load; the dashboard doesn't.
@@ -1592,7 +1640,7 @@ python backup_db.py
 - The moisture "Cancel" button names have no test, and `LeafIcon` always uses the class name `app-title-icon` (it is used in the app header and on the login and register screens).
 - The nav label is "Map" while the page title is "Garden Map"; the canvases sit left-aligned inside their cards.
 - Dark theme only. The token layer would make a light theme possible.
-- `npm audit` reports 21 advisories (1 critical, 8 high, 12 moderate), all in dev dependencies (ESLint, Vite/Vitest and their transitive packages); `npm audit --omit=dev` reports 0.
+- The dashboard's "Edit layout" button sets `style={{ fontSize: '.875rem' }}` inline (`DashboardPage.tsx`) instead of using a class with the type-scale tokens.
 
 ### Potential future work
 
@@ -1603,3 +1651,9 @@ python backup_db.py
 - Push notifications for high-priority recommendations (e.g. frost alert)
 - Alembic migrations for any future schema additions (rather than `create_all` for new tables)
 - Multi-user household support with shared beds (currently each user's beds are fully isolated)
+
+---
+
+## 14. License
+
+Released under the MIT License. See [`LICENSE`](LICENSE).

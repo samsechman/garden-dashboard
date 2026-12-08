@@ -27,8 +27,9 @@ def create_access_token(user: "User") -> str:
 def decode_access_token(token: str) -> dict:
     """Decode and validate a JWT. Raises JWTError if invalid or expired.
 
-    The accepted algorithm is fixed by configuration (HS256); the token's own
-    header can never select it. exp, sub and ver are required: a token
+    The accepted algorithm is fixed by configuration: an HMAC algorithm only
+    (JWT_ALGORITHM: HS256 by default, HS384 or HS512 allowed, validated at
+    startup); the token's own header can never select it. exp, sub and ver are required: a token
     without exp would never expire, and get_current_user needs sub and ver.
     """
     payload = jwt.decode(

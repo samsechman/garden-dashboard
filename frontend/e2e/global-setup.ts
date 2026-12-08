@@ -130,9 +130,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     // cwd is the temp dir, so backend/.env is never read (pydantic-settings
     // loads ".env" relative to cwd) and relative paths land in the temp dir.
     // Every setting is passed explicitly; secrets are random per run.
-    const python = path.join(BACKEND_DIR, '.venv', 'bin', 'python')
+    // E2E_PYTHON (e.g. in CI) names a Python that already has the backend
+    // requirements installed; otherwise use the local backend/.venv.
+    const python = process.env.E2E_PYTHON || path.join(BACKEND_DIR, '.venv', 'bin', 'python')
     if (!fs.existsSync(python)) {
-      throw new Error(`[e2e] Backend virtualenv not found at ${python}. See README "Local Development Setup".`)
+      throw new Error(
+        `[e2e] Backend Python not found at ${python}. Set E2E_PYTHON to a Python with the backend ` +
+          'requirements installed, or create backend/.venv (see README "Local Development Setup").',
+      )
     }
     const backendEnv: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,

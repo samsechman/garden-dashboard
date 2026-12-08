@@ -65,7 +65,7 @@ export default function SettingsForm({ initial }: Props) {
         <h2 className="section-label">Hardiness Zone</h2>
         <p className="hint">
           All frost alerts, planting windows, and plant recommendations
-          use your selected zone. Westborough, MA is Zone&nbsp;6a.
+          use your selected zone. Boston, MA is Zone&nbsp;7a.
         </p>
         <label className="field">
           <span>USDA Zone</span>
@@ -82,7 +82,7 @@ export default function SettingsForm({ initial }: Props) {
         <h2 className="section-label">Location</h2>
         <p className="hint">
           City and state (or country) used to fetch weather data, e.g.{' '}
-          <em>Westborough, MA</em> or <em>London, GB</em>. Leave blank to
+          <em>Boston, MA</em> or <em>London, GB</em>. Leave blank to
           disable weather.
         </p>
         <label className="field">
@@ -91,7 +91,7 @@ export default function SettingsForm({ initial }: Props) {
             type="text"
             value={location}
             onChange={e => setLocation(e.target.value)}
-            placeholder="e.g. Westborough, MA"
+            placeholder="e.g. Boston, MA"
             maxLength={200}
             disabled={saving}
           />

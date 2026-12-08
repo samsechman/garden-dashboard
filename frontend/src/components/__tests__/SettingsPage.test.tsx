@@ -16,7 +16,7 @@ const LOADED: SettingsData = {
   username: 'gardener',
   zone: '7b',
   has_api_key: false,
-  location: 'Westborough, MA',
+  location: 'Boston, MA',
 }
 
 function renderPage() {
@@ -42,7 +42,7 @@ describe('SettingsPage', () => {
 
     expect(screen.getByText('Loading…')).toBeInTheDocument()
 
-    expect(await screen.findByLabelText('City / Region')).toHaveValue('Westborough, MA')
+    expect(await screen.findByLabelText('City / Region')).toHaveValue('Boston, MA')
     expect(screen.getByLabelText('USDA Zone')).toHaveValue('7b')
     expect(screen.getByText('gardener')).toBeInTheDocument()
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
@@ -50,18 +50,18 @@ describe('SettingsPage', () => {
 
   it('saving sends the edited values and shows the success message', async () => {
     vi.mocked(getSettings).mockResolvedValue(LOADED)
-    vi.mocked(patchSettings).mockResolvedValue({ ...LOADED, zone: '5a', location: 'Boston, MA' })
+    vi.mocked(patchSettings).mockResolvedValue({ ...LOADED, zone: '5a', location: 'Chicago, IL' })
     renderPage()
 
-    fireEvent.change(await screen.findByLabelText('City / Region'), { target: { value: '  Boston, MA ' } })
+    fireEvent.change(await screen.findByLabelText('City / Region'), { target: { value: '  Chicago, IL ' } })
     fireEvent.change(screen.getByLabelText('USDA Zone'), { target: { value: '5a' } })
     fireEvent.change(screen.getByLabelText('New API key'), { target: { value: ' key-123 ' } })
     await clickSave()
 
     expect(patchSettings).toHaveBeenCalledTimes(1)
-    expect(patchSettings).toHaveBeenCalledWith({ zone: '5a', location: 'Boston, MA', api_key: 'key-123' })
+    expect(patchSettings).toHaveBeenCalledWith({ zone: '5a', location: 'Chicago, IL', api_key: 'key-123' })
     expect(screen.getByRole('status')).toHaveTextContent('Settings saved.')
-    expect(screen.getByLabelText('City / Region')).toHaveValue('Boston, MA')
+    expect(screen.getByLabelText('City / Region')).toHaveValue('Chicago, IL')
     expect(screen.getByLabelText('USDA Zone')).toHaveValue('5a')
   })
 
@@ -70,13 +70,13 @@ describe('SettingsPage', () => {
     vi.mocked(patchSettings).mockRejectedValue(new ApiError(422, 'Unknown zone.'))
     renderPage()
 
-    fireEvent.change(await screen.findByLabelText('City / Region'), { target: { value: 'Boston, MA' } })
+    fireEvent.change(await screen.findByLabelText('City / Region'), { target: { value: 'Chicago, IL' } })
     fireEvent.change(screen.getByLabelText('USDA Zone'), { target: { value: '5a' } })
     fireEvent.change(screen.getByLabelText('New API key'), { target: { value: 'key-123' } })
     await clickSave()
 
     expect(screen.getByRole('alert')).toHaveTextContent('Unknown zone.')
-    expect(screen.getByLabelText('City / Region')).toHaveValue('Boston, MA')
+    expect(screen.getByLabelText('City / Region')).toHaveValue('Chicago, IL')
     expect(screen.getByLabelText('USDA Zone')).toHaveValue('5a')
     expect(screen.getByLabelText('New API key')).toHaveValue('key-123')
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled()

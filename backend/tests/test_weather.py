@@ -100,7 +100,7 @@ def _make_weather_response(
     threshold: float = 36.0,
     heat_alert: bool = False,
     heat_threshold: float = 88.0,
-    location_name: str = "Westborough, US",
+    location_name: str = "Boston, US",
 ) -> WeatherResponse:
     """Return a realistic WeatherResponse for use in mocks."""
     return WeatherResponse(
@@ -161,7 +161,7 @@ class TestWeatherUnavailable:
     def test_no_key_returns_unavailable(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         r = client.get("/weather", **_auth(token))
         assert r.status_code == 200
         body = r.json()
@@ -171,7 +171,7 @@ class TestWeatherUnavailable:
     def test_api_error_returns_unavailable(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.side_effect = Exception("OWM connection error")
             r = client.get("/weather", **_auth(token))
@@ -183,7 +183,7 @@ class TestWeatherUnavailable:
     def test_unavailable_response_includes_frost_threshold(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         r = client.get("/weather", **_auth(token))
         body = r.json()
         # Zone 6a default → 36.0 °F threshold
@@ -210,7 +210,7 @@ class TestWeatherSuccess:
     def test_success_returns_available_true(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         mock_response = _make_weather_response()
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = mock_response
@@ -224,16 +224,16 @@ class TestWeatherSuccess:
     def test_response_contains_location_name(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
-            mock_fetch.return_value = _make_weather_response(location_name="Westborough, US")
+            mock_fetch.return_value = _make_weather_response(location_name="Boston, US")
             r = client.get("/weather", **_auth(token))
-        assert r.json()["location_name"] == "Westborough, US"
+        assert r.json()["location_name"] == "Boston, US"
 
     def test_response_contains_current_conditions_fields(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -247,7 +247,7 @@ class TestWeatherSuccess:
     def test_forecast_contains_seven_days(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -256,7 +256,7 @@ class TestWeatherSuccess:
     def test_forecast_day_has_frost_risk_field(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -267,7 +267,7 @@ class TestWeatherSuccess:
     def test_forecast_day_has_heat_risk_field(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -278,7 +278,7 @@ class TestWeatherSuccess:
     def test_forecast_day_has_precip_and_pop_fields(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -295,7 +295,7 @@ class TestFrostAlert:
     def test_frost_alert_true_when_current_temp_at_threshold(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         # Zone 6a threshold = 36 °F; current = 36 → should alert
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=36.0, frost_alert=True)
@@ -305,7 +305,7 @@ class TestFrostAlert:
     def test_frost_alert_false_when_temps_well_above_threshold(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=72.0, frost_alert=False)
             r = client.get("/weather", **_auth(token))
@@ -314,7 +314,7 @@ class TestFrostAlert:
     def test_frost_threshold_for_zone_6a_is_36(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(threshold=36.0)
             r = client.get("/weather", **_auth(token))
@@ -327,7 +327,7 @@ class TestHeatAlert:
     def test_heat_alert_true_when_current_temp_at_threshold(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         # Zone 6a heat threshold = 88 °F; current = 88 → should alert
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=88.0, heat_alert=True)
@@ -337,7 +337,7 @@ class TestHeatAlert:
     def test_heat_alert_false_when_temps_well_below_threshold(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(temp_f=65.0, heat_alert=False)
             r = client.get("/weather", **_auth(token))
@@ -346,7 +346,7 @@ class TestHeatAlert:
     def test_heat_threshold_for_zone_6a_is_88(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response(heat_threshold=88.0)
             r = client.get("/weather", **_auth(token))
@@ -397,7 +397,7 @@ class TestWeatherCache:
     def test_second_call_uses_cache_not_owm(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             client.get("/weather", **_auth(token))
@@ -407,7 +407,7 @@ class TestWeatherCache:
     def test_cache_invalidation_causes_fresh_fetch(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             client.get("/weather", **_auth(token))
@@ -419,8 +419,8 @@ class TestWeatherCache:
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
-        _set_location(token_a, "Westborough, MA")
-        _set_location(token_b, "Boston, MA")
+        _set_location(token_a, "Boston, MA")
+        _set_location(token_b, "Chicago, IL")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             client.get("/weather", **_auth(token_a))
@@ -434,7 +434,7 @@ class TestKeyResolution:
     def test_server_key_used_when_user_has_none(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "server-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.return_value = _make_weather_response()
             r = client.get("/weather", **_auth(token))
@@ -446,7 +446,7 @@ class TestKeyResolution:
         """When user has a personal key, it should be passed to fetch_weather."""
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "server-key")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         # Store a personal API key
         client.patch("/settings", json={"api_key": "user-personal-key"}, **_auth(token))
 
@@ -462,7 +462,7 @@ class TestKeyResolution:
     def test_no_key_anywhere_returns_no_key_reason(self, monkeypatch):
         monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "")
         token = _register_and_login("alice")
-        _set_location(token, "Westborough, MA")
+        _set_location(token, "Boston, MA")
         r = client.get("/weather", **_auth(token))
         assert r.json()["reason"] == "no_key"
 
@@ -477,19 +477,19 @@ class TestSettingsLocation:
 
     def test_set_location(self):
         token = _register_and_login("alice")
-        r = client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        r = client.patch("/settings", json={"location": "Boston, MA"}, **_auth(token))
         assert r.status_code == 200
-        assert r.json()["location"] == "Westborough, MA"
+        assert r.json()["location"] == "Boston, MA"
 
     def test_location_persists(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        client.patch("/settings", json={"location": "Boston, MA"}, **_auth(token))
         r = client.get("/settings", **_auth(token))
-        assert r.json()["location"] == "Westborough, MA"
+        assert r.json()["location"] == "Boston, MA"
 
     def test_clear_location_with_empty_string(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        client.patch("/settings", json={"location": "Boston, MA"}, **_auth(token))
         r = client.patch("/settings", json={"location": ""}, **_auth(token))
         assert r.json()["location"] is None
 
@@ -500,15 +500,15 @@ class TestSettingsLocation:
 
     def test_null_location_field_leaves_location_unchanged(self):
         token = _register_and_login("alice")
-        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token))
+        client.patch("/settings", json={"location": "Boston, MA"}, **_auth(token))
         # Patch only zone — location should be untouched
         r = client.patch("/settings", json={"zone": "6b"}, **_auth(token))
-        assert r.json()["location"] == "Westborough, MA"
+        assert r.json()["location"] == "Boston, MA"
 
     def test_location_isolated_between_users(self):
         token_a = _register_and_login("alice")
         token_b = _register_and_login("bob")
-        client.patch("/settings", json={"location": "Westborough, MA"}, **_auth(token_a))
+        client.patch("/settings", json={"location": "Boston, MA"}, **_auth(token_a))
         r_b = client.get("/settings", **_auth(token_b))
         assert r_b.json()["location"] is None
 
@@ -518,7 +518,7 @@ class TestSettingsLocation:
 # These exercise the real OWM-response parsing in fetch_weather by mocking the
 # httpx client, rather than mocking fetch_weather itself as the tests above do.
 
-_GEO_JSON = [{"lat": 42.27, "lon": -71.62, "name": "Westborough", "country": "US"}]
+_GEO_JSON = [{"lat": 42.36, "lon": -71.06, "name": "Boston", "country": "US"}]
 
 # A fixed timestamp (2026-07-01 UTC) reused for every synthetic forecast day.
 _DAY_TS = int(datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp())
@@ -578,7 +578,7 @@ def _run_fetch(zone: str, onecall_json: dict) -> WeatherResponse:
         "app.weather.owm.httpx.AsyncClient",
         return_value=_FakeAsyncClient(responses),
     ):
-        return asyncio.run(fetch_weather("fake-key", "Westborough, MA", zone, signer))
+        return asyncio.run(fetch_weather("fake-key", "Boston, MA", zone, signer))
 
 
 class TestOWMForecastParsing:
