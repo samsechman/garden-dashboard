@@ -3,20 +3,20 @@
 # To update: pip install --upgrade <package> then pin new version here
 
 # Web framework
-fastapi==0.137.1
-uvicorn[standard]==0.49.0
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
 
 # Database
-sqlalchemy==2.0.51
-alembic==1.18.4
+sqlalchemy==2.1.10
+alembic==1.20.1
 
 # Configuration and validation
-pydantic==2.13.4
-pydantic-settings==2.14.2
-python-dotenv==1.2.2
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
 
 # Authentication and cryptography
-bcrypt==5.0.0
+bcrypt==5.1.0
 PyJWT==2.15.1          # HMAC algorithms only (HS256 default; HS384/HS512 allowed); no [crypto] extra needed
 cryptography==50.0.0
 
@@ -24,10 +24,10 @@ cryptography==50.0.0
 slowapi==0.1.10
 
 # HTTP client (OpenWeatherMap)
-httpx==0.28.1
+httpx==0.29.0
 
 # Transitive dependencies pinned for security advisories (2026-12-07)
-anyio==4.14.2          # via starlette, httpx; PYSEC-2026-4023/4024/4025
+anyio==4.16.0          # via starlette, httpx; PYSEC-2026-4023/4024/4025
 certifi==2026.11.20    # via httpx; PYSEC-2026-4320 fixed in 2026.10.18
 
 # Test-only packages (pytest, pytest-asyncio) live in requirements-dev.txt
