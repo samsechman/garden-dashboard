@@ -18,7 +18,7 @@ python-dotenv==1.2.4
 # Authentication and cryptography
 bcrypt==5.1.0
 PyJWT==2.15.1          # HMAC algorithms only (HS256 default; HS384/HS512 allowed); no [crypto] extra needed
-cryptography==50.0.0
+cryptography==51.0.1
 
 # Rate limiting
 slowapi==0.1.10
