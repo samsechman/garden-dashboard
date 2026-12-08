@@ -203,6 +203,15 @@ export default function GardenMapPage() {
     }
   }
 
+  // Set for 100 ms after a real drag so the click the browser fires next is swallowed
+  // (same as BedCard): otherwise it would toggle the dragged shape's selection off.
+  const justDraggedRef = useRef(false)
+
+  function handleShapeClick(type: 'bed' | 'container', id: number) {
+    if (justDraggedRef.current) return
+    handleSelectShape(type, id)
+  }
+
   function computeScale() {
     const svg = svgRef.current
     if (!svg) return { scaleX: 1, scaleY: 1 }
@@ -227,6 +236,15 @@ export default function GardenMapPage() {
       )
       if (conflict) return
       dispatch({ type: 'applyBox', box: { x: pos.x, y: pos.y } })
+    },
+    onEnd: (_key, { movedPx }) => {
+      if (movedPx > 3) {
+        // Swallow the click the browser fires right after a drag
+        justDraggedRef.current = true
+        setTimeout(() => {
+          justDraggedRef.current = false
+        }, 100)
+      }
     },
   })
 
@@ -429,7 +447,7 @@ export default function GardenMapPage() {
                 editBox={editBox}
                 registerNode={registerNode}
                 handleRefs={handleRefs}
-                onSelectShape={handleSelectShape}
+                onSelectShape={handleShapeClick}
               />
             </div>
 

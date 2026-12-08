@@ -769,3 +769,80 @@ describe('GardenMapPage drag-to-move: staged values and selection (fake interact
     expectDims(60, 100, 20, 20)
   })
 })
+
+describe('GardenMapPage: the click after a drag-move (fake interact)', () => {
+  const handleCount = () => document.querySelectorAll('svg.bed-canvas > rect[width="8"]').length
+
+  // The listeners' `end` is called optionally: before this fix the map had no onEnd,
+  // so no end listener was attached and the release did nothing.
+
+  /** Select Bed A (a plain click) and return its live drag listeners. */
+  async function selectBedA() {
+    await renderLoaded()
+    fireEvent.click(shape('Bed Bed A'))
+    expect(screen.getByText('Edit Bed A')).toBeInTheDocument()
+    return liveOn(shape('Bed Bed A')).listeners
+  }
+
+  function expectDeselected() {
+    expect(screen.queryByText('Edit Bed A')).not.toBeInTheDocument()
+    expect(handleCount()).toBe(0)
+    // Drawn from the saved Bed A again: x 10 * 2 = 20.
+    expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '20')
+  }
+
+  it('a click right after a real drag is swallowed: the shape stays selected with the dragged X/Y', async () => {
+    const drag = await selectBedA()
+
+    // dx 20 px, dy 10 px -> +10 in, +5 in -> X 20, Y 15 (clear of Bed B).
+    act(() => {
+      drag.start()
+      drag.move({ dx: 20, dy: 10 })
+      drag.end?.()
+    })
+    fireEvent.click(shape('Bed Bed A'))
+
+    expect(screen.getByText('Edit Bed A')).toBeInTheDocument()
+    expectDims(20, 15, 48, 24)
+    expect(handleCount()).toBe(4)
+    expect(drawnRect('Bed Bed A')).toHaveAttribute('x', '40')
+  })
+
+  it('a click on the selected shape with no drag deselects it', async () => {
+    await selectBedA()
+    fireEvent.click(shape('Bed Bed A'))
+    expectDeselected()
+  })
+
+  it('a click more than 100 ms after a drag toggles the selection off as normal', async () => {
+    const drag = await selectBedA()
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      act(() => {
+        drag.start()
+        drag.move({ dx: 20, dy: 10 })
+        drag.end?.()
+      })
+      act(() => {
+        vi.advanceTimersByTime(101)
+      })
+      fireEvent.click(shape('Bed Bed A'))
+      expectDeselected()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a drag of 3 px or less counts as a click: the click after it deselects', async () => {
+    const drag = await selectBedA()
+
+    // hypot(2, 2) ≈ 2.83 px <= 3.
+    act(() => {
+      drag.start()
+      drag.move({ dx: 2, dy: 2 })
+      drag.end?.()
+    })
+    fireEvent.click(shape('Bed Bed A'))
+    expectDeselected()
+  })
+})
