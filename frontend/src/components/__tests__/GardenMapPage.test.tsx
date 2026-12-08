@@ -109,7 +109,7 @@ afterEach(() => {
 async function renderLoaded() {
   const utils = render(
     <MemoryRouter>
-      <GardenMapPage onLogout={() => {}} />
+      <GardenMapPage />
     </MemoryRouter>,
   )
   await screen.findByRole('heading', { name: 'Garden Map' })
@@ -148,7 +148,7 @@ describe('GardenMapPage', () => {
     vi.mocked(listBeds).mockRejectedValue(new Error('network down'))
     render(
       <MemoryRouter>
-        <GardenMapPage onLogout={() => {}} />
+        <GardenMapPage />
       </MemoryRouter>,
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -495,14 +495,13 @@ describe('GardenMapPage', () => {
       vi.mocked(listBeds).mockRejectedValue(new Error('network down'))
       render(
         <MemoryRouter>
-          <GardenMapPage onLogout={() => {}} />
+          <GardenMapPage />
         </MemoryRouter>,
       )
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Failed to load garden map data. Please refresh the page.',
       )
       expect(screen.getByRole('heading', { name: 'Garden Map' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument()
 
       expect(screen.queryByRole('img', { name: 'Whole garden map' })).not.toBeInTheDocument()
       expect(document.querySelector('svg.bed-canvas')).toBeNull()

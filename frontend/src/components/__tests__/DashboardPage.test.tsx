@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, act, fireEvent } from '@testing-library/react'
+import { render, screen, act, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { getDashboard, type DashboardData, type MoistureSummary } from '../../api/dashboard'
+import { getDashboard, type DashboardData, type MoistureSummary, type Recommendation } from '../../api/dashboard'
 import { submitReading, type MoistureReading } from '../../api/moisture'
 import DashboardPage from '../DashboardPage'
 
@@ -84,7 +84,7 @@ function dashboard(recMessage: string, moisturePct: number | null = null): Dashb
 function renderPage() {
   return render(
     <MemoryRouter>
-      <DashboardPage onLogout={() => {}} />
+      <DashboardPage />
     </MemoryRouter>,
   )
 }
@@ -133,7 +133,7 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load dashboard. Please refresh.')
     expect(screen.getByTestId('weather-stub')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Beds' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Soil moisture' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'North bed' })).not.toBeInTheDocument()
     expect(screen.queryByText('Loading dashboard…')).not.toBeInTheDocument()
   })
@@ -286,5 +286,109 @@ describe('DashboardPage', () => {
     await act(async () => first.resolve(dashboard('Older')))
     expect(screen.getByText('Newer')).toBeInTheDocument()
     expect(screen.queryByText('Older')).not.toBeInTheDocument()
+  })
+  describe('Today layout', () => {
+    // The fixture's one placement, carrying the given recommendations.
+    function withRecs(recs: Recommendation[]): DashboardData {
+      const data = dashboard('unused')
+      data.recommendations[0].placements[0].recommendations = recs
+      return data
+    }
+
+    const rec = (kind: Recommendation['kind'], message: string, priority: Recommendation['priority'] = 'high'): Recommendation =>
+      ({ kind, message, priority })
+
+    function toDo() {
+      return screen.getByRole('region', { name: 'To do' })
+    }
+
+    it('has the h1 "Today"', async () => {
+      vi.mocked(getDashboard).mockResolvedValue(dashboard('Water the basil'))
+      renderPage()
+      await screen.findByText('Water the basil')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Today$/)
+    })
+
+    it('shows To do, then weather, then rainfall, then Soil moisture', async () => {
+      vi.mocked(getDashboard).mockResolvedValue(dashboard('Water the basil'))
+      renderPage()
+      await screen.findByText('Water the basil')
+
+      const inOrder = [
+        screen.getByRole('heading', { name: 'To do' }),
+        screen.getByTestId('weather-stub'),
+        screen.getByRole('heading', { name: 'Rainfall' }),
+        screen.getByText('stub-log-rainfall'),
+        screen.getByRole('heading', { name: 'Soil moisture' }),
+        screen.getByRole('heading', { name: 'North bed' }),
+      ]
+      for (let i = 1; i < inOrder.length; i++) {
+        expect(
+          inOrder[i - 1].compareDocumentPosition(inOrder[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy()
+      }
+    })
+
+    it.each([
+      [0, 'No tasks today'],
+      [1, '1 thing for the garden'],
+      [3, '3 things for the garden'],
+    ])('shows the count line for %i recommendations', async (n, text) => {
+      const recs = Array.from({ length: n }, (_, i) => rec('water', `Task ${i}`))
+      vi.mocked(getDashboard).mockResolvedValue(withRecs(recs))
+      renderPage()
+      expect(await screen.findByText(text)).toBeInTheDocument()
+    })
+
+    it('shows each recommendation with its message, bed and plant, priority and kind tag', async () => {
+      vi.mocked(getDashboard).mockResolvedValue(withRecs([
+        rec('water', 'Water the basil'),
+        rec('no_water_rain', 'Rain covered it'),
+        rec('cover_frost', 'Cover the basil tonight'),
+        rec('heat_stress', 'Shade the basil'),
+        rec('zone_warning', 'Basil is tender in your zone'),
+        rec('fertilize', 'Feed the basil', 'low'),
+      ]))
+      renderPage()
+      await screen.findByText('Water the basil')
+
+      const cards = within(toDo()).getAllByRole('listitem')
+      const expected: [string, string][] = [
+        ['Water the basil', 'Water'],
+        ['Rain covered it', 'Rain'],
+        ['Cover the basil tonight', 'Frost'],
+        ['Shade the basil', 'Heat'],
+        ['Basil is tender in your zone', 'Zone'],
+        ['Feed the basil', 'Fertilize'],
+      ]
+      expect(cards).toHaveLength(expected.length)
+      expected.forEach(([message, tag], i) => {
+        expect(within(cards[i]).getByText(message)).toBeInTheDocument()
+        expect(within(cards[i]).getByText(tag)).toBeInTheDocument()
+        expect(within(cards[i]).getByText('North bed · Basil')).toBeInTheDocument()
+      })
+      expect(within(cards[0]).getByText('Action needed')).toBeInTheDocument()
+      expect(within(cards[5]).getByText('Notes')).toBeInTheDocument()
+    })
+
+    it('lists the most urgent recommendations first', async () => {
+      vi.mocked(getDashboard).mockResolvedValue(withRecs([
+        rec('fertilize', 'Low one', 'low'),
+        rec('water', 'High one', 'high'),
+        rec('cover_frost', 'Medium one', 'medium'),
+      ]))
+      renderPage()
+      await screen.findByText('High one')
+      const messages = within(toDo()).getAllByRole('listitem').map(li => li.querySelector('.rec-message')?.textContent)
+      expect(messages).toEqual(['High one', 'Medium one', 'Low one'])
+      expect(within(toDo()).getByText('Upcoming')).toBeInTheDocument()
+    })
+
+    it('shows the empty state when there are no recommendations', async () => {
+      vi.mocked(getDashboard).mockResolvedValue(withRecs([]))
+      renderPage()
+      expect(await screen.findByText('Nothing to do today.')).toBeInTheDocument()
+      expect(within(toDo()).queryAllByRole('listitem')).toHaveLength(0)
+    })
   })
 })

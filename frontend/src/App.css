@@ -24,17 +24,11 @@ a:hover { color: var(--text); }
 
 /* ── Layout helpers ───────────────────────────────────────────────────────── */
 .page-center {
-  min-height: 100vh;
+  min-height: 60vh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1rem;
-}
-
-.page {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
 }
 
 .content {
@@ -47,17 +41,73 @@ a:hover { color: var(--text); }
   gap: 1.5rem;
 }
 
-/* ── Topbar ───────────────────────────────────────────────────────────────── */
-.topbar {
+/* ── App shell (header + main nav) ─────────────────────────────────────────
+   One nav in the DOM: a top bar beside the title on wide screens, a fixed
+   bottom tab bar on phones (see the 640px block below). */
+.app-header {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   color: var(--text);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: .75rem 1.5rem;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
 }
-.topbar-title { font-weight: var(--weight-bold); font-size: var(--text-md); }
+.app-title { font-weight: var(--weight-bold); font-size: var(--text-md); }
+.app-signout { margin-left: auto; }
+
+.app-nav { display: flex; gap: var(--space-1); }
+.app-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+.app-nav-link:hover { color: var(--text); }
+.app-nav-link.is-active { color: var(--accent); background: var(--accent-soft); }
+.app-nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
+
+@media (max-width: 640px) {
+  .app-header { padding: var(--space-2) var(--space-5); }
+  .app-signout { min-height: 44px; }
+
+  .app-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    gap: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .app-nav-link {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 56px;
+    padding: var(--space-1);
+    border-radius: 0;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+  }
+  .app-nav-link.is-active { background: transparent; }
+  .app-nav-icon { width: 22px; height: 22px; }
+
+  /* Keep page content clear of the fixed tab bar. */
+  .app-main { padding-bottom: calc(56px + env(safe-area-inset-bottom) + var(--space-4)); }
+}
+
+/* ── SVG canvas scroll wrappers: the canvas scrolls, never the page ───────── */
+.bed-canvas-scroll { overflow-x: auto; }
 
 /* ── Cards ────────────────────────────────────────────────────────────────── */
 .card {
@@ -458,7 +508,7 @@ a:hover { color: var(--text); }
 .moisture-dry  { background: var(--danger-bg);   color: var(--danger-fg); }
 .moisture-low  { background: var(--warn-bg);     color: var(--warn-fg); }
 .moisture-good { background: var(--accent-soft); color: var(--accent); }
-.moisture-wet  { background: var(--bg);          color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.moisture-wet  { background: var(--info-bg);     color: var(--info-fg); }
 
 /* Inline log form */
 .moisture-form {
@@ -592,8 +642,8 @@ a:hover { color: var(--text); }
   text-align: center;
 }
 .forecast-card-frost {
-  background: var(--warn-bg);
-  border-color: var(--warn-fg);
+  background: var(--info-bg);
+  border-color: var(--info-fg);
 }
 .forecast-card-heat {
   background: var(--danger-bg);
@@ -605,12 +655,12 @@ a:hover { color: var(--text); }
 .forecast-temps { font-size: .82rem; }
 .forecast-high { font-weight: var(--weight-semibold); color: var(--text); }
 .forecast-sep { color: var(--text-muted); }
-.forecast-low-cold { color: var(--warn-fg); font-weight: var(--weight-semibold); }
+.forecast-low-cold { color: var(--info-fg); font-weight: var(--weight-semibold); }
 .forecast-precip { font-size: .7rem; color: var(--text-muted); }
 .forecast-frost-badge {
   font-size: .7rem;
-  background: var(--warn-bg);
-  color: var(--warn-fg);
+  background: var(--info-bg);
+  color: var(--info-fg);
   padding: .1rem .35rem;
   border-radius: var(--radius-pill);
   font-weight: var(--weight-semibold);
@@ -739,89 +789,125 @@ a:hover { color: var(--text); }
 .fert-log-delete:hover:not(:disabled) { color: var(--danger-fg); background: var(--danger-bg); }
 .fert-log-delete:disabled { opacity: .4; cursor: not-allowed; }
 
-/* ── Dashboard ────────────────────────────────────────────────────────────── */
+/* ── Today (dashboard) ──────────────────────────────────────────────────── */
 .dash-content {
-  max-width: 960px;
+  max-width: 720px;
   width: 100%;
   margin: 2rem auto;
   padding: 0 1rem;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: var(--space-6);
 }
 
-.dash-section { display: flex; flex-direction: column; gap: 1rem; }
-
-/* ── Recommendations panel ────────────────────────────────────────────────── */
-.dash-rec-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--border);
-  color: var(--text);
-  border-radius: var(--radius-pill);
-  font-size: .7rem;
-  font-weight: var(--weight-bold);
-  min-width: 1.4em;
-  padding: 0 .4em;
-  margin-left: .4rem;
-  vertical-align: middle;
-}
-
-.dash-rec-group {
+.today-header { display: flex; flex-direction: column; gap: var(--space-1); }
+.today-date { font-size: var(--text-sm); color: var(--text-muted); }
+.today-title-row {
   display: flex;
-  flex-direction: column;
-  gap: .4rem;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
 }
-
-.dash-rec-group-label {
-  font-size: var(--text-xs);
+.today-title {
+  margin: 0;
+  font-size: var(--text-xl);
   font-weight: var(--weight-bold);
-  letter-spacing: .04em;
+  line-height: 1.1;
+}
+.today-count { color: var(--accent); font-weight: var(--weight-semibold); }
+
+.today-section { display: flex; flex-direction: column; gap: var(--space-3); }
+
+/* Small uppercase section labels ("To do", "Rainfall", "Soil moisture") */
+.section-label {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: .08em;
   text-transform: uppercase;
-  padding: .15rem .5rem;
-  border-radius: var(--radius-pill);
-  align-self: flex-start;
-}
-
-.dash-rec-group-high   { background: var(--danger-bg);   color: var(--danger-fg); }
-.dash-rec-group-medium { background: var(--warn-bg);     color: var(--warn-fg); }
-.dash-rec-group-low    { background: var(--accent-soft); color: var(--text); }
-
-.dash-rec-item {
-  display: flex;
-  align-items: flex-start;
-  gap: .6rem;
-  padding: .55rem .75rem;
-  border-radius: var(--radius-card);
-  border: 1px solid transparent;
-}
-
-.dash-rec-high   { background: var(--danger-bg);   border-color: var(--danger-fg); }
-.dash-rec-medium { background: var(--warn-bg);     border-color: var(--warn-fg); }
-.dash-rec-low    { background: var(--bg);          border-color: var(--border); }
-
-.dash-rec-icon { font-size: 1rem; flex-shrink: 0; margin-top: .1rem; }
-
-.dash-rec-body {
-  display: flex;
-  flex-direction: column;
-  gap: .15rem;
-  min-width: 0;
-}
-
-.dash-rec-message {
-  font-size: var(--text-sm);
-  color: var(--text);
-  line-height: 1.4;
-}
-
-.dash-rec-context {
-  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
-/* ── Beds header + grid ───────────────────────────────────────────────────── */
+/* ── Recommendation cards ─────────────────────────────────────────────────── */
+.rec-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rec-card {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.rec-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rec-message {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.rec-detail,
+.rec-priority {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+.rec-priority { font-size: var(--text-xs); }
+.rec-tag {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  padding: var(--space-1) 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+.rec-tag-water { color: var(--accent);  background: var(--accent-soft); }
+.rec-tag-warn  { color: var(--warn-fg); background: var(--warn-bg); }
+.rec-tag-info  { color: var(--info-fg); background: var(--info-bg); }
+
+.today-empty { padding: var(--space-4); color: var(--text-muted); }
+
+/* ── Weather card (dashboard only; the Garden page keeps the shared look) ── */
+.today .weather-widget {
+  margin-bottom: 0;
+  background: var(--accent-soft);
+  border: none;
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+  gap: var(--space-3);
+}
+.today .weather-header { margin-bottom: 0; gap: var(--space-1) var(--space-3); }
+.today .weather-header h2 { font-size: var(--text-md); }
+.today .weather-current { margin-bottom: 0; gap: var(--space-3); }
+.today .weather-temp { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.today .weather-desc { font-size: var(--text-sm); }
+.today .weather-current-detail { margin-left: 0; }
+.today .weather-frost-alert,
+.today .weather-heat-alert { margin-bottom: 0; }
+.today .weather-forecast {
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  overflow-x: visible;
+}
+.today .forecast-card { background: var(--surface); border-color: var(--border); }
+.today .forecast-card-frost { background: var(--info-bg); border-color: var(--info-fg); }
+.today .forecast-card-heat { background: var(--danger-bg); border-color: var(--danger-fg); }
+
+/* ── Rainfall card ────────────────────────────────────────────────────────── */
+.today-rain-card { gap: 0; padding: 0 var(--space-4); }
+.today-rain-bed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+}
+.today-rain-bed + .today-rain-bed { border-top: 1px solid var(--border); }
+.today-rain-bed-name { font-size: var(--text-md); font-weight: var(--weight-semibold); }
+
+/* ── Soil moisture: bed cards ─────────────────────────────────────────────── */
 .dash-beds-header {
   display: flex;
   align-items: center;
@@ -829,16 +915,14 @@ a:hover { color: var(--text); }
   gap: .5rem;
 }
 
-.dash-beds-header h2 { margin: 0; }
-
-.dash-beds-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1rem;
+.dash-beds-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
-/* ── Bed summary card ─────────────────────────────────────────────────────── */
-.dash-bed-card { gap: .75rem; }
+.dash-bed-card { gap: var(--space-3); padding: var(--space-3) var(--space-4); }
 
 .dash-bed-header {
   display: flex;
@@ -855,20 +939,36 @@ a:hover { color: var(--text); }
 }
 
 .dash-bed-count {
-  font-size: .8rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   white-space: nowrap;
 }
 
-/* ── Dashboard moisture row ───────────────────────────────────────────────── */
 .dash-moisture {
   display: flex;
   flex-direction: column;
-  gap: .4rem;
-  padding: .5rem .75rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  gap: var(--space-2);
+}
+
+/* Bar + value on one line; the value text carries the reading, the bar is decorative. */
+.moisture-meter { display: flex; align-items: center; gap: var(--space-3); }
+.moisture-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  overflow: hidden;
+}
+.moisture-bar-fill { height: 100%; border-radius: var(--radius-pill); background: var(--accent); }
+.moisture-bar-dry,
+.moisture-bar-low  { background: var(--warn-fg); }
+.moisture-bar-good { background: var(--accent); }
+.moisture-bar-wet  { background: var(--info-fg); }
+.moisture-value {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .dash-moisture-row {
@@ -878,15 +978,11 @@ a:hover { color: var(--text); }
   flex-wrap: wrap;
 }
 
-/* ── Dashboard rainfall row ───────────────────────────────────────────────── */
+/* ── Rainfall form (one per bed, inside the Rainfall card) ────────────────── */
 .dash-rainfall {
   display: flex;
   flex-direction: column;
-  gap: .4rem;
-  padding: .5rem .75rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  gap: var(--space-2);
 }
 
 .dash-rainfall-row {
@@ -904,7 +1000,7 @@ a:hover { color: var(--text); }
 }
 
 .rainfall-success {
-  font-size: .8rem;
+  font-size: var(--text-xs);
   color: var(--accent);
 }
 
@@ -912,14 +1008,13 @@ a:hover { color: var(--text); }
   margin-left: auto;
   font-size: .8rem;
   padding: .25rem .65rem;
-  color: var(--text-muted);
 }
 
 .rainfall-form {
   display: flex;
   flex-direction: column;
-  gap: .5rem;
-  padding: .75rem;
+  gap: var(--space-3);
+  padding: var(--space-3);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -933,7 +1028,7 @@ a:hover { color: var(--text); }
 }
 
 .rainfall-field-amount { flex: 0 0 110px; }
-.rainfall-field-datetime { flex: 1 1 180px; }
+.rainfall-field-datetime { flex: 1 1 180px; min-width: 0; }
 
 /* ── Plant list inside bed card ───────────────────────────────────────────── */
 .dash-plant-list {
@@ -987,6 +1082,9 @@ a:hover { color: var(--text); }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
     min-height: 44px;
   }
+
+  /* Dashboard: rainfall/moisture inputs and the moisture slider */
+  .today .moisture-slider { min-height: 44px; }
 
   /* Page content side padding */
   .page-center { padding-inline: var(--space-5); }

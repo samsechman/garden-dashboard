@@ -35,7 +35,7 @@ const LOAD_ERROR = 'Failed to load garden data. Please refresh the page.'
 function renderPage() {
   return render(
     <MemoryRouter>
-      <GardenPage onLogout={() => {}} />
+      <GardenPage />
     </MemoryRouter>,
   )
 }
@@ -83,7 +83,6 @@ describe('GardenPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR)
     expect(screen.getByRole('heading', { name: 'Garden Layout' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument()
 
     expect(screen.queryByRole('button', { name: '+ Add Bed' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add Bed' })).not.toBeInTheDocument()

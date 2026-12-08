@@ -5,6 +5,8 @@ import {
   type BedSummary,
   type BedRecommendations,
   type Recommendation,
+  type RecKind,
+  type RecPriority,
   type MoistureSummary,
 } from '../api/dashboard'
 import { submitReading } from '../api/moisture'
@@ -15,22 +17,36 @@ import RainfallLogForm from './RainfallLogForm'
 import { fmtMonthDay, fmtRelative } from '../lib/dates'
 import { moistureLevel, LEVEL_LABELS } from '../lib/moisture'
 
-interface Props {
-  onLogout: () => void
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const REC_KIND_ICONS: Record<string, string> = {
-  water: '💧',
-  no_water_rain: '🌧',
-  cover_frost: '❄️',
-  heat_stress: '🔥',
-  fertilize: '🌱',
-  zone_warning: '⚠️',
+type Tone = 'water' | 'warn' | 'info'
+
+/** Tag text and color tone for each recommendation kind. */
+const REC_KIND_TAGS: Record<RecKind, { label: string; tone: Tone }> = {
+  water: { label: 'Water', tone: 'water' },
+  no_water_rain: { label: 'Rain', tone: 'water' },
+  cover_frost: { label: 'Frost', tone: 'warn' },
+  heat_stress: { label: 'Heat', tone: 'warn' },
+  zone_warning: { label: 'Zone', tone: 'warn' },
+  fertilize: { label: 'Fertilize', tone: 'info' },
 }
 
-// ── Recommendation panel ──────────────────────────────────────────────────────
+const PRIORITY_ORDER: RecPriority[] = ['high', 'medium', 'low']
+
+const PRIORITY_LABELS: Record<RecPriority, string> = {
+  high: 'Action needed',
+  medium: 'Upcoming',
+  low: 'Notes',
+}
+
+const TODAY_FORMAT = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+
+function countLine(n: number): string {
+  if (n === 0) return 'No tasks today'
+  return n === 1 ? '1 thing for the garden' : `${n} things for the garden`
+}
+
+// ── Recommendations ───────────────────────────────────────────────────────────
 
 interface FlatRec {
   bed_name: string
@@ -50,55 +66,30 @@ function flattenRecs(bedRecs: BedRecommendations[]): FlatRec[] {
   return out
 }
 
-function RecItem({ item }: { item: FlatRec }) {
+function RecCard({ item }: { item: FlatRec }) {
+  const tag = REC_KIND_TAGS[item.rec.kind] ?? { label: item.rec.kind, tone: 'info' as Tone }
   return (
-    <div className={`dash-rec-item dash-rec-${item.rec.priority}`}>
-      <span className="dash-rec-icon" aria-hidden>{REC_KIND_ICONS[item.rec.kind] ?? '•'}</span>
-      <div className="dash-rec-body">
-        <span className="dash-rec-message">{item.rec.message}</span>
-        <span className="dash-rec-context">{item.bed_name} · {item.plant_name}</span>
+    <li className="card rec-card">
+      <div className="rec-body">
+        <p className="rec-message">{item.rec.message}</p>
+        <p className="rec-detail">{item.bed_name} · {item.plant_name}</p>
+        <p className="rec-priority">{PRIORITY_LABELS[item.rec.priority]}</p>
       </div>
-    </div>
+      <span className={`rec-tag rec-tag-${tag.tone}`}>{tag.label}</span>
+    </li>
   )
 }
 
-function RecommendationsPanel({ bedRecs }: { bedRecs: BedRecommendations[] }) {
-  const all = flattenRecs(bedRecs)
-  if (all.length === 0) {
-    return (
-      <section className="card dash-section">
-        <h2>Recommendations</h2>
-        <p className="hint">Nothing to flag — garden looks good.</p>
-      </section>
-    )
+/** All recommendations, most urgent first (high, medium, low). */
+function RecommendationList({ items }: { items: FlatRec[] }) {
+  if (items.length === 0) {
+    return <div className="card today-empty">Nothing to do today.</div>
   }
-
-  const high   = all.filter(i => i.rec.priority === 'high')
-  const medium = all.filter(i => i.rec.priority === 'medium')
-  const low    = all.filter(i => i.rec.priority === 'low')
-
+  const sorted = PRIORITY_ORDER.flatMap(p => items.filter(i => i.rec.priority === p))
   return (
-    <section className="card dash-section">
-      <h2>Recommendations <span className="dash-rec-count">{all.length}</span></h2>
-      {high.length > 0 && (
-        <div className="dash-rec-group">
-          <span className="dash-rec-group-label dash-rec-group-high">Action needed</span>
-          {high.map((item, i) => <RecItem key={i} item={item} />)}
-        </div>
-      )}
-      {medium.length > 0 && (
-        <div className="dash-rec-group">
-          <span className="dash-rec-group-label dash-rec-group-medium">Upcoming</span>
-          {medium.map((item, i) => <RecItem key={i} item={item} />)}
-        </div>
-      )}
-      {low.length > 0 && (
-        <div className="dash-rec-group">
-          <span className="dash-rec-group-label dash-rec-group-low">Notes</span>
-          {low.map((item, i) => <RecItem key={i} item={item} />)}
-        </div>
-      )}
-    </section>
+    <ul className="rec-list">
+      {sorted.map((item, i) => <RecCard key={i} item={item} />)}
+    </ul>
   )
 }
 
@@ -148,20 +139,26 @@ function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
   }
 
   const level = current ? moistureLevel(current.moisture_pct) : null
+  const barPct = current ? Math.min(100, Math.max(0, current.moisture_pct)) : 0
 
   return (
     <div className="dash-moisture">
-      <div className="dash-moisture-row">
+      <div className="moisture-meter">
+        <div className="moisture-bar" aria-hidden="true">
+          {current && (
+            <div className={`moisture-bar-fill moisture-bar-${level}`} style={{ width: `${barPct}%` }} />
+          )}
+        </div>
         {current ? (
-          <>
-            <span className={`moisture-badge moisture-${level}`}>
-              {Math.round(current.moisture_pct)}% — {LEVEL_LABELS[level!]}
-            </span>
-            <span className="moisture-age">{fmtRelative(current.read_at)}</span>
-          </>
+          <span className="moisture-value">
+            {Math.round(current.moisture_pct)}% — {LEVEL_LABELS[level!]}
+          </span>
         ) : (
           <span className="moisture-none">No moisture reading</span>
         )}
+      </div>
+      <div className="dash-moisture-row">
+        {current && <span className="moisture-age">{fmtRelative(current.read_at)}</span>}
         <button
           type="button"
           className="btn-ghost moisture-log-btn"
@@ -213,22 +210,19 @@ function MoistureCell({ bedId, initial, onLogged }: MoistureCellProps) {
 
 function BedSummaryCard({
   bed,
-  onRainfallLogged,
   onMoistureLogged,
 }: {
   bed: BedSummary
-  onRainfallLogged: () => void
   onMoistureLogged: () => void
 }) {
   return (
-    <div className="card dash-bed-card">
+    <li className="card dash-bed-card">
       <div className="dash-bed-header">
         <h3 className="dash-bed-name">{bed.name}</h3>
         <span className="dash-bed-count">{bed.placements.length} plant{bed.placements.length !== 1 ? 's' : ''}</span>
       </div>
 
       <MoistureCell bedId={bed.id} initial={bed.moisture} onLogged={onMoistureLogged} />
-      <RainfallLogForm bedId={bed.id} onLogged={onRainfallLogged} />
 
       {bed.placements.length > 0 ? (
         <ul className="dash-plant-list">
@@ -242,13 +236,13 @@ function BedSummaryCard({
       ) : (
         <p className="hint">No plants yet.</p>
       )}
-    </div>
+    </li>
   )
 }
 
 // ── Main DashboardPage ────────────────────────────────────────────────────────
 
-export default function DashboardPage({ onLogout }: Props) {
+export default function DashboardPage() {
   const navigate = useNavigate()
   // refetch() re-fetches the whole dashboard so recommendations reflect newly
   // logged rainfall (e.g. a "water" rec turning into "no_water_rain"). While it
@@ -259,80 +253,82 @@ export default function DashboardPage({ onLogout }: Props) {
   // used here because it is also true during a refetch.
   if (data === undefined && error === null) {
     return (
-      <div className="page">
-        <header className="topbar">
-          <span className="topbar-title">🌱 Garden Dashboard</span>
-        </header>
-        <div className="page-center">
-          <p>Loading dashboard…</p>
-        </div>
+      <div className="page-center">
+        <p>Loading dashboard…</p>
       </div>
     )
   }
 
+  const recs = data ? flattenRecs(data.recommendations) : []
+
   return (
-    <div className="page">
-      <header className="topbar">
-        <span className="topbar-title">🌱 Garden Dashboard</span>
-        <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => navigate('/garden')}>
-            Garden
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/garden-map')}>
-            Garden Map
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/settings')}>
-            Settings
-          </button>
-          <button className="btn-ghost" onClick={onLogout}>
-            Sign out
-          </button>
-        </nav>
+    <div className="dash-content today">
+      <header className="today-header">
+        <p className="today-date">{TODAY_FORMAT.format(new Date())}</p>
+        <div className="today-title-row">
+          <h1 className="today-title">Today</h1>
+          {data && <p className="today-count">{countLine(recs.length)}</p>}
+        </div>
       </header>
 
-      <main className="dash-content">
-        {/* Fixed wording in both messages: useAsync's error text is ignored. */}
-        {data === undefined && (
-          <p className="msg msg-error" role="alert">Failed to load dashboard. Please refresh.</p>
-        )}
-        {/* A refetch failed while data is on screen. useAsync clears `error`
-            when the next refetch starts, so this hides during a retry. */}
-        {data !== undefined && error !== null && (
-          <p className="msg msg-error" role="status">Couldn't refresh the dashboard. Showing the last loaded data.</p>
-        )}
+      {/* Fixed wording in both messages: useAsync's error text is ignored. */}
+      {data === undefined && (
+        <p className="msg msg-error" role="alert">Failed to load dashboard. Please refresh.</p>
+      )}
+      {/* A refetch failed while data is on screen. useAsync clears `error`
+          when the next refetch starts, so this hides during a retry. */}
+      {data !== undefined && error !== null && (
+        <p className="msg msg-error" role="status">Couldn't refresh the dashboard. Showing the last loaded data.</p>
+      )}
 
-        <WeatherWidget />
+      {data && (
+        <section className="today-section" aria-labelledby="today-todo">
+          <h2 id="today-todo" className="section-label">To do</h2>
+          <RecommendationList items={recs} />
+        </section>
+      )}
 
-        {data && (
-          <>
-            <RecommendationsPanel bedRecs={data.recommendations} />
+      <WeatherWidget />
 
-            <section className="dash-section">
-              <div className="dash-beds-header">
-                <h2>Beds</h2>
-                <button className="btn-ghost" onClick={() => navigate('/garden')} style={{ fontSize: '.875rem' }}>
-                  Edit layout →
-                </button>
+      {data && data.beds.length > 0 && (
+        <section className="today-section" aria-labelledby="today-rain">
+          <h2 id="today-rain" className="section-label">Rainfall</h2>
+          <div className="card today-rain-card">
+            {data.beds.map(bed => (
+              <div key={bed.id} className="today-rain-bed">
+                <p className="today-rain-bed-name">{bed.name}</p>
+                <RainfallLogForm bedId={bed.id} onLogged={refetch} />
               </div>
+            ))}
+          </div>
+        </section>
+      )}
 
-              {data.beds.length === 0 ? (
-                <div className="garden-empty">
-                  <p>No beds yet — go to the Garden page to add your first bed.</p>
-                  <button className="btn-primary" onClick={() => navigate('/garden')}>
-                    Open Garden
-                  </button>
-                </div>
-              ) : (
-                <div className="dash-beds-grid">
-                  {data.beds.map(bed => (
-                    <BedSummaryCard key={bed.id} bed={bed} onRainfallLogged={refetch} onMoistureLogged={refetch} />
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
-        )}
-      </main>
+      {data && (
+        <section className="today-section" aria-labelledby="today-moisture">
+          <div className="dash-beds-header">
+            <h2 id="today-moisture" className="section-label">Soil moisture</h2>
+            <button className="btn-ghost" onClick={() => navigate('/garden')} style={{ fontSize: '.875rem' }}>
+              Edit layout →
+            </button>
+          </div>
+
+          {data.beds.length === 0 ? (
+            <div className="garden-empty">
+              <p>No beds yet — go to the Garden page to add your first bed.</p>
+              <button className="btn-primary" onClick={() => navigate('/garden')}>
+                Open Garden
+              </button>
+            </div>
+          ) : (
+            <ul className="dash-beds-list">
+              {data.beds.map(bed => (
+                <BedSummaryCard key={bed.id} bed={bed} onMoistureLogged={refetch} />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   )
 }

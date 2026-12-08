@@ -1,5 +1,4 @@
 import { useState, useReducer, useEffect, useRef, type MouseEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { listBeds, createBed, updateBed, listPlants, type Bed, type Plant } from '../api/garden'
 import {
   listContainers,
@@ -20,10 +19,6 @@ import ContainerEditPanel from './map/ContainerEditPanel'
 import AddFlowPanel from './map/AddFlowPanel'
 import AddBedForm from './map/AddBedForm'
 import AddContainerForm from './map/AddContainerForm'
-
-interface Props {
-  onLogout: () => void
-}
 
 const SCALE = 2 // pixels per inch
 const MIN_CANVAS_INCHES = 240 // 20 feet
@@ -63,8 +58,7 @@ function findMapConflict(
   )
 }
 
-export default function GardenMapPage({ onLogout }: Props) {
-  const navigate = useNavigate()
+export default function GardenMapPage() {
   const [beds, setBeds] = useState<Bed[]>([])
   const [containers, setContainers] = useState<Container[]>([])
   const [plants, setPlants] = useState<Plant[]>([])
@@ -393,38 +387,14 @@ export default function GardenMapPage({ onLogout }: Props) {
 
   if (loading) {
     return (
-      <div className="page">
-        <header className="topbar">
-          <span className="topbar-title">🌱 Garden Dashboard</span>
-        </header>
-        <div className="page-center">
-          <p>Loading garden map…</p>
-        </div>
+      <div className="page-center">
+        <p>Loading garden map…</p>
       </div>
     )
   }
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <span className="topbar-title">🌱 Garden Dashboard</span>
-        <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => navigate('/')}>
-            Dashboard
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/garden')}>
-            Garden
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/settings')}>
-            Settings
-          </button>
-          <button className="btn-ghost" onClick={onLogout}>
-            Sign out
-          </button>
-        </nav>
-      </header>
-
-      <main className="garden-content">
+    <div className="garden-content">
         {error && (
           <p className="msg msg-error" role="alert">
             {error}
@@ -567,7 +537,6 @@ export default function GardenMapPage({ onLogout }: Props) {
             </p>
           </>
         )}
-      </main>
     </div>
   )
 }

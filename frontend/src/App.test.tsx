@@ -9,18 +9,17 @@ import App from './App'
 vi.mock('./api/auth')
 
 // The four pages are replaced with minimal stubs so these tests exercise only
-// App's auth gate and routing. vi.mock factories are hoisted above imports, so
+// App's auth gate and routing (Sign out now lives in the real AppShell). vi.mock factories are hoisted above imports, so
 // each stub imports useNavigate inside its own factory.
 vi.mock('./components/DashboardPage', async () => {
   const { useNavigate } = await import('react-router-dom')
   return {
-    default: function DashboardStub({ onLogout }: { onLogout: () => void }) {
+    default: function DashboardStub() {
       const navigate = useNavigate()
       return (
         <div>
           <h1>Dashboard stub</h1>
           <button onClick={() => navigate('/garden')}>Go to garden</button>
-          <button onClick={onLogout}>Sign out</button>
         </div>
       )
     },
@@ -29,13 +28,12 @@ vi.mock('./components/DashboardPage', async () => {
 vi.mock('./components/GardenPage', async () => {
   const { useNavigate } = await import('react-router-dom')
   return {
-    default: function GardenStub({ onLogout }: { onLogout: () => void }) {
+    default: function GardenStub() {
       const navigate = useNavigate()
       return (
         <div>
           <h1>Garden stub</h1>
           <button onClick={() => navigate('/settings')}>Go to settings</button>
-          <button onClick={onLogout}>Sign out</button>
         </div>
       )
     },

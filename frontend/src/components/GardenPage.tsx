@@ -1,5 +1,4 @@
 import { useState, useEffect, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   listBeds,
   createBed,
@@ -12,12 +11,7 @@ import { ApiError } from '../api/client'
 import BedCard from './BedCard'
 import WeatherWidget from './WeatherWidget'
 
-interface Props {
-  onLogout: () => void
-}
-
-export default function GardenPage({ onLogout }: Props) {
-  const navigate = useNavigate()
+export default function GardenPage() {
   const [beds, setBeds] = useState<BedWithPlacements[]>([])
   const [plants, setPlants] = useState<Plant[]>([])
   const [loading, setLoading] = useState(true)
@@ -102,38 +96,14 @@ export default function GardenPage({ onLogout }: Props) {
 
   if (loading) {
     return (
-      <div className="page">
-        <header className="topbar">
-          <span className="topbar-title">🌱 Garden Dashboard</span>
-        </header>
-        <div className="page-center">
-          <p>Loading garden…</p>
-        </div>
+      <div className="page-center">
+        <p>Loading garden…</p>
       </div>
     )
   }
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <span className="topbar-title">🌱 Garden Dashboard</span>
-        <nav style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => navigate('/')}>
-            Dashboard
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/garden-map')}>
-            Garden Map
-          </button>
-          <button className="btn-ghost" onClick={() => navigate('/settings')}>
-            Settings
-          </button>
-          <button className="btn-ghost" onClick={onLogout}>
-            Sign out
-          </button>
-        </nav>
-      </header>
-
-      <main className="garden-content">
+    <div className="garden-content">
         {error && (
           <p className="msg msg-error" role="alert">
             {error}
@@ -247,7 +217,6 @@ export default function GardenPage({ onLogout }: Props) {
             )}
           </>
         )}
-      </main>
     </div>
   )
 }

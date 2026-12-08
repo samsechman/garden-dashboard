@@ -22,7 +22,7 @@ const LOADED: SettingsData = {
 function renderPage() {
   return render(
     <MemoryRouter>
-      <SettingsPage onLogout={() => {}} />
+      <SettingsPage />
     </MemoryRouter>,
   )
 }

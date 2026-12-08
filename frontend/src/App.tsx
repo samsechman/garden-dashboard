@@ -7,6 +7,7 @@ import SettingsPage from './components/SettingsPage'
 import GardenPage from './components/GardenPage'
 import GardenMapPage from './components/GardenMapPage'
 import DashboardPage from './components/DashboardPage'
+import AppShell from './components/AppShell'
 import './App.css'
 
 type AuthView = 'login' | 'register'
@@ -78,10 +79,12 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/" element={<DashboardPage onLogout={handleLogout} />} />
-      <Route path="/garden" element={<GardenPage onLogout={handleLogout} />} />
-      <Route path="/garden-map" element={<GardenMapPage onLogout={handleLogout} />} />
-      <Route path="/settings" element={<SettingsPage onLogout={handleLogout} />} />
+      <Route element={<AppShell onLogout={handleLogout} />}>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/garden" element={<GardenPage />} />
+        <Route path="/garden-map" element={<GardenMapPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
