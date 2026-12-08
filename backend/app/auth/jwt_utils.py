@@ -1,7 +1,9 @@
 from datetime import datetime, timezone, timedelta
 from typing import TYPE_CHECKING
 
-from jose import jwt, JWTError
+import jwt
+from jwt import PyJWTError as JWTError
+from jwt.exceptions import InvalidIssuedAtError
 
 from ..config import settings
 
@@ -23,5 +25,24 @@ def create_access_token(user: "User") -> str:
 
 
 def decode_access_token(token: str) -> dict:
-    """Decode and validate a JWT. Raises JWTError if invalid or expired."""
-    return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    """Decode and validate a JWT. Raises JWTError if invalid or expired.
+
+    The accepted algorithm is fixed by configuration (HS256); the token's own
+    header can never select it. exp, sub and ver are required: a token
+    without exp would never expire, and get_current_user needs sub and ver.
+    """
+    payload = jwt.decode(
+        token,
+        settings.JWT_SECRET_KEY,
+        algorithms=[settings.JWT_ALGORITHM],
+        options={"require": ["exp", "sub", "ver"], "verify_iat": False},
+    )
+    # PyJWT's iat check also rejects an iat in the future; python-jose only
+    # required iat to be numeric. Keep the old rule so a clock that steps
+    # backwards (the Pi has no RTC) does not log users out.
+    if "iat" in payload:
+        try:
+            int(payload["iat"])
+        except (TypeError, ValueError, OverflowError):
+            raise InvalidIssuedAtError("Issued At claim (iat) must be an integer.") from None
+    return payload

@@ -109,7 +109,7 @@ graph TD
 | **pydantic-settings** | 2.14.2 | Loads `.env` into typed `Settings` object with startup validation |
 | **python-dotenv** | 1.2.2 | `.env` parsing for `rotate_keys.py` and migration env |
 | **bcrypt** | 5.0.0 | Password hashing; `gensalt()` generates a fresh salt per hash |
-| **python-jose[cryptography]** | 3.5.0 | JWT encode/decode (HS256); `decode_access_token` raises `JWTError` on expiry |
+| **PyJWT** | 2.15.1 | JWT encode/decode (HS256 only, algorithm never taken from the token); `decode_access_token` raises `JWTError` (PyJWT's `PyJWTError`) on expiry |
 | **cryptography** | 49.0.0 | Provides `Fernet` (AES-128-CBC + HMAC-SHA256) for at-rest API key encryption |
 | **slowapi** | 0.1.10 | Per-IP HTTP rate limiting (`Limiter` + `SlowAPIMiddleware`); no-op when `ENV=test` |
 | **httpx** | 0.28.1 | Async HTTP client for OpenWeatherMap calls; also the test client via Starlette |
@@ -167,7 +167,7 @@ garden-dashboard/
 │   │   │
 │   │   ├── auth/
 │   │   │   ├── hashing.py           # bcrypt hash/verify/dummy_verify (timing attack defence)
-│   │   │   └── jwt_utils.py         # create_access_token / decode_access_token (python-jose)
+│   │   │   └── jwt_utils.py         # create_access_token / decode_access_token (PyJWT)
 │   │   │
 │   │   ├── middleware/
 │   │   │   ├── csrf.py              # Pure ASGI CSRF check: X-CSRF-Token vs cookie; /auth/ exempt
@@ -434,7 +434,7 @@ The module-level singleton `settings = Settings()` is imported everywhere. If an
 
 ### `app/auth/jwt_utils.py` — JWT
 
-Tokens contain `sub` (user ID as string), `exp`, `iat`, and `type: "access"`. Algorithm is HS256; expiry defaults to 60 minutes. `decode_access_token` raises `JWTError` on invalid signature or expiry; the caller (`dependencies/auth.py`) catches it and raises HTTP 401.
+Tokens contain `sub` (user ID as string), `ver` (the user's `token_version`), `exp`, `iat`, and `type: "access"`; `exp`, `sub` and `ver` are required on decode. Algorithm is HS256; expiry defaults to 60 minutes. `decode_access_token` (PyJWT) raises `JWTError` (an alias of `jwt.PyJWTError`) on invalid signature or expiry; the caller (`dependencies/auth.py`) catches it and raises HTTP 401.
 
 ### `app/middleware/security_headers.py` — Security headers
 

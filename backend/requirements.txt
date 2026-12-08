@@ -17,7 +17,7 @@ python-dotenv==1.2.2
 
 # Authentication and cryptography
 bcrypt==5.0.0
-python-jose[cryptography]==3.5.0
+PyJWT==2.15.1          # HS256 only; no [crypto] extra needed
 cryptography==50.0.0
 
 # Rate limiting

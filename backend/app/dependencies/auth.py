@@ -1,10 +1,9 @@
 import logging
 
 from fastapi import Depends, HTTPException, Request, status
-from jose import JWTError
 from sqlalchemy.orm import Session
 
-from ..auth.jwt_utils import decode_access_token
+from ..auth.jwt_utils import JWTError, decode_access_token
 from ..database import get_db
 from ..models.user import User
 
@@ -26,7 +25,7 @@ def get_current_user(
         payload = decode_access_token(token)
         user_id = int(payload["sub"])
         token_version = int(payload["ver"])
-    except (JWTError, KeyError, ValueError):
+    except (JWTError, KeyError, TypeError, ValueError):
         logger.warning(
             "Invalid JWT presented",
             extra={"event_type": "invalid_token"},

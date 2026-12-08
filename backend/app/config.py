@@ -59,6 +59,20 @@ class Settings(BaseSettings):
             raise ValueError(f"{info.field_name} must be at least 32 characters")
         return v
 
+    @field_validator("JWT_ALGORITHM")
+    @classmethod
+    def validate_jwt_algorithm(cls, v: str) -> str:
+        # HMAC only: the app signs and verifies with the shared JWT_SECRET_KEY.
+        # Anything else ("none", RS256/ES256 with an HMAC secret, typos, empty)
+        # must stop startup rather than produce unverifiable or unsigned tokens.
+        allowed = ("HS256", "HS384", "HS512")
+        if v not in allowed:
+            raise ValueError(
+                f"JWT_ALGORITHM must be one of {', '.join(allowed)} (got {v!r}). "
+                "The default and recommended value is HS256."
+            )
+        return v
+
     @field_validator("FIELD_ENCRYPTION_KEY")
     @classmethod
     def validate_fernet_key(cls, v: str) -> str:
