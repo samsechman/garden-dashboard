@@ -8,6 +8,7 @@ from ..database import get_db
 from ..dependencies.auth import get_current_user
 from ..models.user import User
 from ..schemas.settings import SettingsPatchRequest, SettingsResponse
+from ..weather.cache import get_weather_cache
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 _log = logging.getLogger("garden.security")
@@ -39,10 +40,15 @@ def patch_settings(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SettingsResponse:
+    # The cached weather (weather/cache.py, keyed by user id) is built from the
+    # location, the zone (frost/heat thresholds and per-day risk flags) and the
+    # API key, so it must be dropped when any of them changes.
+    weather_inputs_changed = False
+
     if body.zone is not None:
+        if body.zone != current_user.zone:
+            weather_inputs_changed = True
         current_user.zone = body.zone
-        # Step 12 hook: recommendation recalculation reads zone directly from the DB,
-        # so persisting the new zone here is sufficient. No cache invalidation needed.
         _log.info(
             "Zone updated to '%s' for user '%s'",
             body.zone,
@@ -52,6 +58,8 @@ def patch_settings(
 
     if body.api_key is not None:
         if body.api_key == "":
+            if current_user.encrypted_api_key is not None:
+                weather_inputs_changed = True
             current_user.encrypted_api_key = None
             _log.info(
                 "API key cleared for user '%s'",
@@ -59,6 +67,9 @@ def patch_settings(
                 extra={"event_type": "api_key_cleared"},
             )
         else:
+            # The stored key is encrypted, so a new value is always treated
+            # as a change.
+            weather_inputs_changed = True
             current_user.encrypted_api_key = _encrypt(body.api_key)
             _log.info(
                 "API key updated for user '%s'",
@@ -67,7 +78,10 @@ def patch_settings(
             )
 
     if body.location is not None:
-        current_user.location = body.location or None  # "" → clear
+        new_location = body.location or None  # "" → clear
+        if new_location != current_user.location:
+            weather_inputs_changed = True
+        current_user.location = new_location
         _log.info(
             "Location updated for user '%s'",
             current_user.username,
@@ -75,5 +89,7 @@ def patch_settings(
         )
 
     db.commit()
+    if weather_inputs_changed:
+        get_weather_cache().invalidate(current_user.id)
     db.refresh(current_user)
     return _to_response(current_user)

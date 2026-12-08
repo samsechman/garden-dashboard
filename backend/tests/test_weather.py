@@ -642,3 +642,104 @@ class TestOWMHeatAlert:
         oc = _make_onecall_json(70.0, [_make_day(60.0, 80.0)])
         result = _run_fetch("6a", oc)
         assert result.heat_threshold_f == heat_threshold_f("6a")
+
+
+# ── N2: settings changes clear that user's cached weather ────────────────────
+# The cache is keyed by user id. The cached response is built from the
+# location, the zone (thresholds, risk flags) and the API key, so PATCH
+# /settings must drop it when any of those changes, and only for that user.
+
+class TestSettingsChangeInvalidatesWeatherCache:
+    def _prime(self, monkeypatch, location="Oldtown"):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        _set_location(token, location)
+        return token
+
+    def test_location_change_refetches_with_new_location(self, monkeypatch):
+        token = self._prime(monkeypatch)
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response(location_name="Oldtown, US")
+            client.get("/weather", **_auth(token))
+            _set_location(token, "Newtown")
+            mock_fetch.return_value = _make_weather_response(location_name="Newtown, US")
+            r = client.get("/weather", **_auth(token))
+        assert mock_fetch.call_count == 2
+        assert mock_fetch.call_args_list[1].args[1] == "Newtown"
+        assert r.json()["location_name"] == "Newtown, US"
+
+    def test_location_change_refetches_for_dashboard(self, monkeypatch):
+        token = self._prime(monkeypatch)
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            assert client.get("/dashboard", **_auth(token)).status_code == 200
+            _set_location(token, "Newtown")
+            assert client.get("/dashboard", **_auth(token)).status_code == 200
+        assert mock_fetch.call_count == 2
+        assert mock_fetch.call_args_list[1].args[1] == "Newtown"
+
+    def test_zone_change_refetches_with_new_zone(self, monkeypatch):
+        token = self._prime(monkeypatch)
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            client.get("/weather", **_auth(token))
+            client.patch("/settings", json={"zone": "8b"}, **_auth(token))
+            r = client.get("/weather", **_auth(token))
+        assert mock_fetch.call_count == 2
+        assert mock_fetch.call_args_list[1].args[2] == "8b"
+        assert r.json()["zone"] == "8b"
+
+    def test_api_key_change_refetches_with_new_key(self, monkeypatch):
+        token = self._prime(monkeypatch)
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            client.get("/weather", **_auth(token))
+            client.patch("/settings", json={"api_key": "personal-key"}, **_auth(token))
+            client.get("/weather", **_auth(token))
+        assert mock_fetch.call_count == 2
+        assert mock_fetch.call_args_list[1].args[0] == "personal-key"
+
+    def test_patch_that_changes_nothing_keeps_cache(self, monkeypatch):
+        token = self._prime(monkeypatch)
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            client.get("/weather", **_auth(token))
+            assert client.patch("/settings", json={}, **_auth(token)).status_code == 200
+            # Same values as stored: not a change either.
+            client.patch("/settings", json={"location": "Oldtown", "zone": "6a"}, **_auth(token))
+            client.get("/weather", **_auth(token))
+        assert mock_fetch.call_count == 1
+
+    def test_other_users_cache_is_kept(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token_a = _register_and_login("alice")
+        token_b = _register_and_login("bob")
+        _set_location(token_a, "Oldtown")
+        _set_location(token_b, "Othertown")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            client.get("/weather", **_auth(token_a))
+            client.get("/weather", **_auth(token_b))
+            _set_location(token_a, "Newtown")
+            client.get("/weather", **_auth(token_b))
+        assert mock_fetch.call_count == 2  # bob's second call came from the cache
+
+
+# ── The response names the user's zone (used by the WeatherWidget alerts) ────
+
+class TestWeatherResponseZone:
+    def test_success_response_includes_user_zone(self, monkeypatch):
+        monkeypatch.setattr("app.weather.service.settings.OPENWEATHER_API_KEY", "fake-key")
+        token = _register_and_login("alice")
+        client.patch("/settings", json={"zone": "7a"}, **_auth(token))
+        _set_location(token, "Faketown")
+        with patch("app.weather.service.fetch_weather", new_callable=AsyncMock) as mock_fetch:
+            mock_fetch.return_value = _make_weather_response()
+            r = client.get("/weather", **_auth(token))
+        assert r.json()["zone"] == "7a"
+
+    def test_unavailable_response_includes_user_zone(self):
+        token = _register_and_login("alice")
+        r = client.get("/weather", **_auth(token))
+        assert r.json()["reason"] == "no_location"
+        assert r.json()["zone"] == "6a"

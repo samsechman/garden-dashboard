@@ -84,7 +84,9 @@ export default function WeatherWidget() {
   }
 
   // ── Full display ───────────────────────────────────────────────────────────
-  const { current, forecast, frost_alert, frost_threshold_f, heat_alert, heat_threshold_f, location_name, cached_at } = weather
+  const { current, forecast, frost_alert, frost_threshold_f, heat_alert, heat_threshold_f, location_name, zone, cached_at } = weather
+  // "(Zone 6a threshold for your zone)"; without a zone (older server), "(Threshold for your zone)".
+  const thresholdLabel = zone ? `Zone ${zone} threshold` : 'Threshold'
   const cachedLabel = cached_at
     ? `Updated ${new Date(cached_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
     : null
@@ -102,7 +104,7 @@ export default function WeatherWidget() {
       {frost_alert && (
         <div className="weather-frost-alert" role="alert">
           Frost alert — temperatures near or below {Math.round(frost_threshold_f)}°F
-          (Zone {/* derive display from threshold */} threshold for your zone).
+          ({thresholdLabel} for your zone).
           Cover tender plants.
         </div>
       )}
@@ -110,7 +112,7 @@ export default function WeatherWidget() {
       {heat_alert && (
         <div className="weather-heat-alert" role="alert">
           Heat alert — temperatures near or above {Math.round(heat_threshold_f)}°F
-          (Zone {/* derive display from threshold */} threshold for your zone).
+          ({thresholdLabel} for your zone).
           Shade or water heat-sensitive plants.
         </div>
       )}

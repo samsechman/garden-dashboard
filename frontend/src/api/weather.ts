@@ -24,6 +24,7 @@ export interface WeatherData {
   available: boolean
   reason: 'no_key' | 'no_location' | 'api_error' | null
   location_name: string | null
+  zone: string | null  // the user's USDA zone the thresholds come from, e.g. "6a"
   current: CurrentConditions | null
   forecast: ForecastDay[]
   frost_alert: boolean

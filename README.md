@@ -160,9 +160,8 @@ garden-dashboard/
 │   ├── workflows/ci.yml             # CI: backend, frontend, e2e and audit jobs (see Section 10)
 │   └── dependabot.yml               # Weekly pip / npm / GitHub Actions updates, minor+patch grouped
 ├── docs/
-│   └── archive/
-│       ├── CODE_REVIEW_REPORT.md    # Historical code review notes (earlier commit; may not match the code)
-│       └── ENGINEERING_ANALYSIS.md  # Historical engineering analysis (earlier commit; may not match the code)
+│   ├── CODE_REVIEW_REPORT.md        # Code review: status of earlier findings + new findings (see header for commit)
+│   └── ENGINEERING_ANALYSIS.md      # Architecture, decisions, metrics, what changed (see header for commit)
 │
 ├── backend/
 │   ├── app/
@@ -847,7 +846,7 @@ Containers are freestanding pots/planters — not tied to any Bed. They have the
 |--------|------|------|----------|
 | `GET` | `/weather` | Yes | `200 WeatherResponse` |
 
-**`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, heat_alert: bool, heat_threshold_f: float, cached_at: datetime|null}`.
+**`WeatherResponse`**: `{available: bool, reason: "no_key"|"no_location"|"api_error"|null, location_name: str|null, zone: str|null, current: CurrentConditions|null, forecast: ForecastDay[], frost_alert: bool, frost_threshold_f: float, heat_alert: bool, heat_threshold_f: float, cached_at: datetime|null}`.
 
 **`ForecastDay`**: `{date: str, min_f: float, max_f: float, description: str, icon: str, frost_risk: bool, heat_risk: bool, precip_mm: float, pop: float}`. `precip_mm` is the day's forecast precipitation in mm (0.0 when none is forecast); `pop` is OWM's probability of precipitation (0.0–1.0).
 
@@ -855,7 +854,9 @@ Containers are freestanding pots/planters — not tied to any Bed. They have the
 
 `heat_alert` is the mirror image: `true` if `current.temp_f >= heat_threshold_f` OR any of the next 3 forecast days has `heat_risk: true` (`heat_risk` is `max_f >= heat_threshold_f`).
 
-The endpoint never returns an HTTP error for weather failures — it always returns 200 with `available: false` and a `reason`.
+`zone` is the user's USDA zone that `frost_threshold_f` and `heat_threshold_f` were derived from (the weather widget's alerts show it, e.g. "Zone 6a threshold for your zone"). The cached response is dropped whenever `PATCH /settings` changes the zone, location or API key.
+
+The endpoint never returns an HTTP error for weather failures — it always returns 200 with `available: false` and a `reason`. A failed OpenWeatherMap call is logged as one ERROR line with the exception class name and HTTP status code only — never the exception text, traceback or request URL, which carry the API key and the location.
 
 ### Recommendations (`/recommendations`)
 
@@ -1017,7 +1018,7 @@ In production, uvicorn is launched with `--ssl-certfile` and `--ssl-keyfile` by 
 
 ### Log sanitisation
 
-`_SensitiveDataFilter` (`backend/app/logging_config.py`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted. Free-form message text is not scrubbed, so `setup_logging()` also pins the `httpx` and `httpcore` loggers to WARNING regardless of `LOG_LEVEL`: at INFO they log full request URLs, which for OpenWeatherMap include the `appid` API key and the location query (covered by `tests/test_logging.py`).
+`_SensitiveDataFilter` (`backend/app/logging_config.py`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted. `setup_logging()` also pins the `httpx` and `httpcore` loggers to WARNING regardless of `LOG_LEVEL`: at INFO they log full request URLs, which for OpenWeatherMap include the `appid` API key and the location query (covered by `tests/test_logging.py`). As a second layer, the filter scrubs message text, tracebacks and stack text: any `appid=` value, and the `q`, `lat` and `lon` values inside an `openweathermap.org` URL, are replaced with `[REDACTED]` before a handler writes the record (`scrub_sensitive_text`; tests in `tests/test_logging.py`). Other free-form text is not scrubbed, so code must still not log secrets.
 
 ### Logging configuration
 
@@ -1049,7 +1050,7 @@ User=garden              # runs as unprivileged garden service account
 
 ### Dependency vulnerability posture
 
-All Python dependencies are pinned to exact versions: runtime packages in `requirements.txt`, test and audit tools in `requirements-dev.txt`. `pip-audit -r requirements.txt` and `npm audit --omit=dev` were last run on 2026-12-08 and reported no known vulnerabilities in the runtime dependencies; the full `npm audit` (dev dependencies included) also reported 0 that day. The CI `audit` job re-runs both runtime audits on every push and pull request (see [Continuous integration](#continuous-integration)). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. No automated CI-based scanning (e.g. Dependabot) is configured yet.
+All Python dependencies are pinned to exact versions: runtime packages in `requirements.txt`, test and audit tools in `requirements-dev.txt`. `pip-audit -r requirements.txt` and `npm audit --omit=dev` were last run on 2026-12-08 and reported no known vulnerabilities in the runtime dependencies; the full `npm audit` (dev dependencies included) also reported 0 that day. The CI `audit` job re-runs both runtime audits on every push and pull request (see [Continuous integration](#continuous-integration)). The recommended update process is one package at a time with test suite validation before merging. Manual vulnerability scanning is available via pip-audit (see [Vulnerability scanning](#vulnerability-scanning-pip-audit) in Section 12) — run periodically and before each deployment. `.github/dependabot.yml` is configured to open weekly update pull requests for pip, npm and GitHub Actions; like the CI workflow, it had not yet run on GitHub at the time of writing (the repository had not been pushed).
 
 ### HTTP rate limiting
 
@@ -1076,7 +1077,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
-**Total collected**: **735 tests** across 25 test files.
+**Total collected**: **773 tests** across 27 test files.
 
 **Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
 
@@ -1104,13 +1105,15 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 | `test_fertilizer_log.py` | Create/list/delete logs, ownership chain (bed → placement → log) |
 | `test_recommendations.py` | All five rule functions (watering/frost/heat/fertilizer/zone), precip_mm/pop-aware rain detection, service aggregation |
 | `test_dashboard.py` | Dashboard aggregation with beds/moisture/recommendations |
-| `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert + heat_alert logic, OWM JSON parsing (heat_risk, precip_mm/pop incl. missing-key defaults), cache hit/miss/invalidation, user key priority over server key |
+| `test_weather.py` | 401 unauthenticated, available=False for no_location/no_key/api_error, full success response, frost_alert + heat_alert logic, OWM JSON parsing (heat_risk, precip_mm/pop incl. missing-key defaults), cache hit/miss/invalidation, cache cleared for that user only when `PATCH /settings` changes zone, location or key, `zone` in the response, user key priority over server key |
 | `test_heat.py` | `heat_threshold_f` per zone tier (3–11), "3a"/"3b" map to same threshold, default on parse failure |
 | `test_settings.py` | GET settings, PATCH zone/location/api_key (set/clear), invalid zone rejected |
 | `test_models.py` | ORM model field integrity |
 | `test_config_jwt_algorithm.py` | `Settings.JWT_ALGORITHM` validation: HS256 (default), HS384 and HS512 accepted; any other algorithm rejected at startup |
 | `test_jwt_characterization.py` | Characterization of `create_access_token` / `decode_access_token` / `get_current_user` with hand-built tokens (no JWT library): issued claims and header, expiry with no leeway, tampered/malformed/other-secret tokens, token version, a different HMAC algorithm and `alg: none` rejected, required and malformed claims, legacy tokens |
-| `test_logging.py` | `setup_logging` keeps the `httpx`/`httpcore` loggers at WARNING whatever `LOG_LEVEL` is, so OWM URLs carrying the API key are never logged |
+| `test_logging.py` | `setup_logging` keeps the `httpx`/`httpcore` loggers at WARNING whatever `LOG_LEVEL` is, so OWM URLs carrying the API key are never logged; the filter scrubs `appid` and OWM `q`/`lat`/`lon` values from messages, args and tracebacks, and leaves unrelated text alone |
+| `test_weather_error_logging.py` | For OWM 401, 429, 500, timeout and connection error: no log record (message, args, traceback) and no log file line contains the API key or the location; the failure is logged once with class name and status, no traceback; `GET /weather` still returns `api_error` |
+| `test_csrf.py` | CSRF middleware: matching token accepted; same-length wrong, different-length, missing, empty and non-ASCII header rejected with 403 (not 500); missing cookie rejected; no check without a session cookie; `/auth/` exempt |
 
 ### Running backend tests
 
@@ -1118,7 +1121,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt  # pytest + pytest-asyncio (once per venv)
-pytest                    # run all 735 tests
+pytest                    # run all 773 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
@@ -1130,7 +1133,7 @@ pytest -k "lockout"       # by keyword
 
 **Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
 
-**Total collected**: **304 tests** across 25 test files.
+**Total collected**: **308 tests** across 26 test files.
 
 | File | What's covered |
 |------|----------------|
@@ -1150,6 +1153,7 @@ pytest -k "lockout"       # by keyword
 | `src/components/__tests__/MoistureWidget.test.tsx` | Loading marker → latest reading with level label and relative age; "No readings yet" for `null`; saving sends the slider value and shows the new reading; `ApiError` and generic save errors shown with the form left open; a saved reading is not overwritten by a slower initial load; a failed load shows "Couldn't load moisture.", and saving afterwards still works and clears it |
 | `src/components/__tests__/GardenMapPage.test.tsx` | Characterization tests under `MemoryRouter`: load-failure banner; select/Cancel; bed Save payload (exactly the four numbers) and re-render; overlap error disables Save; container Save payload (trimmed name, shape, plant/date or nulls; "— none —" clears and disables the date); delete with confirm cancelled/accepted; Save failure (`ApiError` message, generic fallback) keeps the selection; add flow (clicked position, overlap disables Add, `createBed`/`createContainer` payloads); resize and drag-to-move via the fake interact.js, including blocking at a neighbor; blank X invalid; selection reloads saved values; a failed load shows only the error (no map, no add flow); a failed add keeps the map and form; the click after a drag-move: swallowed right after a real drag (the shape stays selected), deselects with no drag, after more than 100 ms, or after a drag of 3 px or less |
 | `src/components/__tests__/DashboardPage.test.tsx` | With `api/dashboard` and `api/moisture` mocked and `WeatherWidget` / `RainfallLogForm` stubbed: "Loading dashboard…" then recommendations and beds; initial failure shows the fixed alert with no beds; logged rainfall or moisture refetches; no loading screen while a refresh is pending; a failed refresh keeps the data and shows the `role="status"` note, which hides during a retry; a logged reading shows at once, then the server value; newer refresh responses win over older ones; Today layout: the "Today" h1, section order (To do, weather, rainfall, Soil moisture), each recommendation's message, bed/plant, priority and kind tag, most urgent first, and the empty state |
+| `src/components/__tests__/WeatherWidget.test.tsx` | Frost and heat alerts read "(Zone 7a threshold for your zone)." with the zone from the response, both together, and "(Threshold for your zone)." without a zone |
 | `src/components/__tests__/SettingsPage.test.tsx` | Loading → zone/location from the load; save sends the trimmed edited values and shows "Settings saved."; a failed save keeps the typed values; after a failed load there is no form and `patchSettings` is never called |
 | `src/components/__tests__/GardenPage.test.tsx` | With `BedCard` and `WeatherWidget` stubbed: a card per loaded bed; a failed add keeps the page and form with the error; after a failed load only the error shows (no "+ Add Bed", no bed list) |
 | `src/components/__tests__/BedCard.flows.test.tsx` | Characterization tests: select/edit/Save payload incl. shape; "Would go outside the bed" / "Would overlap another plant" disable Save; drag-to-move drop persists rounded to 2 decimals, invalid drop shows "Can't drop there" with no API call; resize blocked at the bed edge and at a neighbor; Remove plant; add-plant payload from the clicked x/y; rename: Enter saves once with the trimmed name, a blur during the in-flight save is ignored, Escape reverts without saving, the guard clears after a successful and after a failed save |
@@ -1159,7 +1163,7 @@ pytest -k "lockout"       # by keyword
 
 ```bash
 cd frontend
-npm test                  # run all 304 tests once (vitest run)
+npm test                  # run all 308 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
@@ -1177,7 +1181,7 @@ npm run e2e                       # 3 tests; reports in playwright-report/, fail
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request against `main`, with a read-only token; a newer run on the same branch or PR cancels the one in progress. Four jobs run on `ubuntu-latest`, each with a 15-minute timeout (e2e: 20):
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request against `main`, with a read-only token; a newer run on the same branch or PR cancels the one in progress. **At the time of writing it had not yet run on GitHub**: the repository had not been pushed, and the local branch is `master`, which the triggers do not match. Four jobs run on `ubuntu-latest`, each with a 15-minute timeout (e2e: 20):
 
 - **backend**: Python from `.python-version` (3.11), `pip install -r backend/requirements-dev.txt`, then `pytest` in `backend/`.
 - **frontend**: Node from `.nvmrc` (24); in `frontend/`: `npm ci`, `npx eslint .`, `npm run build`, `npx vitest run`.
@@ -1601,11 +1605,11 @@ python backup_db.py
 
 **Backups are local-only by default.** `backup_db.py` writes archives to `BACKUP_DIR` (default: `./backups`) on the Pi's SD card. This does not protect against the SD card itself failing. Point `BACKUP_DIR` at a mounted USB drive or network share, or periodically copy the backup folder to another machine, for true disaster-recovery protection.
 
-**No CI/CD pipeline.** There is no GitHub Actions (or equivalent) workflow configured. Tests must be run manually.
+**CI is configured but has not yet run.** The workflow at `.github/workflows/ci.yml` pins Python (`.python-version`, 3.11) and Node (`.nvmrc`, 24) and has four jobs: backend (pytest), frontend (ESLint, build, Vitest), e2e (Playwright) and audit (pip-audit, npm audit); Dependabot is configured in `.github/dependabot.yml`. At the time of writing neither had run on GitHub: the repository had not been pushed, and the workflow triggers on `main` while the local branch is `master`. Until a run passes, the suites have only been run by hand (on macOS with Python 3.14).
 
 **Production serving of the frontend is not yet documented or tested.** The backend serves only the JSON API. Running the built frontend in production requires a reverse proxy (or equivalent) that serves `frontend/dist/` and forwards `/api/*` to uvicorn with the `/api` prefix stripped. No nginx/Caddy configuration is included, and how cookies, CSRF, `ALLOWED_ORIGINS`, and TLS behave in that setup has not been verified.
 
-**Partial frontend test coverage.** 304 Vitest tests pass across 25 files. Covered: the `geometry`, `resize`, `editBox`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync`, `useMoveGesture` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), `AppShell`, `DashboardPage`, `SettingsPage`, `GardenPage` (with `BedCard` stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `WeatherWidget`, `FertilizerLogPanel`, and the `src/api/` layer. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand.
+**Partial frontend test coverage.** 308 Vitest tests pass across 26 files. Covered: the `geometry`, `resize`, `editBox`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync`, `useMoveGesture` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), `AppShell`, `DashboardPage`, `SettingsPage`, `GardenPage` (with `BedCard` stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `FertilizerLogPanel`, the `src/api/` layer, and `WeatherWidget` beyond its alert text. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand.
 
 **Frontend architecture debt.** The canvases' JSX lives in `bed/` and `map/`, and drag-to-move, corner resize and the edit box are shared (`useMoveGesture`, `useResizeGesture`, `editReducer`), but `GardenMapPage.tsx` (~570 lines) and `BedCard.tsx` (~510) still hold the rest of their state and handlers. Data fetching has no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
 
@@ -1646,7 +1650,7 @@ python backup_db.py
 
 - **Frontend refactor (remaining)** — regroup the widest presentational props (`MapCanvas`, `ContainerEditPanel`, `AddContainerForm`); move the remaining fetch-on-mount components onto `useAsync` (after adding a `setData`); extend Vitest coverage to the untested components and the API layer
 - **Document and test production serving of the frontend** — a reverse-proxy setup that serves `frontend/dist/` and forwards `/api/*` (prefix stripped) to uvicorn, with cookies, CSRF, `ALLOWED_ORIGINS`, and TLS verified end to end
-- **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
+- **First CI run** — push the repository and get `.github/workflows/ci.yml` (backend, frontend, e2e and audit jobs) passing on GitHub, which also exercises Python 3.11; the workflow and Dependabot config exist but had not yet run at the time of writing
 - Sensor hardware integration (BLE polling loop, background task)
 - Push notifications for high-priority recommendations (e.g. frost alert)
 - Alembic migrations for any future schema additions (rather than `create_all` for new tables)

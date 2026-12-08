@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 from http.cookies import SimpleCookie
@@ -49,7 +50,15 @@ class CSRFMiddleware:
                 csrf_token_cookie = cookies.get("csrf_token", "")
                 csrf_header_value = headers.get(b"x-csrf-token", b"").decode("latin-1")
 
-                if not csrf_token_cookie or csrf_header_value != csrf_token_cookie:
+                # Constant-time comparison. Both values are str; compare their
+                # UTF-8 bytes, since compare_digest rejects non-ASCII str and
+                # these come from latin-1-decoded headers. Equal bytes iff equal
+                # str, so the outcome matches the former `!=` check exactly.
+                tokens_match = hmac.compare_digest(
+                    csrf_header_value.encode("utf-8"),
+                    csrf_token_cookie.encode("utf-8"),
+                )
+                if not csrf_token_cookie or not tokens_match:
                     logger.warning(
                         "CSRF validation failed on %s %s",
                         scope.get("method", ""),

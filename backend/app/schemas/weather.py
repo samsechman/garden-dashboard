@@ -29,6 +29,7 @@ class WeatherResponse(BaseModel):
     # "no_key" | "no_location" | "api_error" | None (success)
     reason: Optional[str] = None
     location_name: Optional[str] = None  # resolved display name from OWM geocoding
+    zone: Optional[str] = None  # the user's USDA zone the thresholds were derived from, e.g. "6a"
     current: Optional[CurrentConditions] = None
     forecast: list[ForecastDay] = []
     frost_alert: bool = False

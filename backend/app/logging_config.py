@@ -1,5 +1,6 @@
 import logging
 import logging.handlers
+import re
 from pathlib import Path
 
 SECURITY_LOGGER_NAME = "garden.security"
@@ -10,10 +11,27 @@ _SENSITIVE_KEYS = frozenset(
 )
 
 
+# OpenWeatherMap URLs carry the API key as appid=… and the user's location as
+# q=… (geocoding) or lat=…/lon=… (One Call). appid is masked wherever it
+# appears; q/lat/lon only inside an openweathermap.org URL, where they are
+# known to be location data.
+_APPID_RE = re.compile(r"(?i)(appid=)[^&\s'\"<>]+")
+_OWM_URL_RE = re.compile(r"(?i)https?://[^\s'\"<>]*openweathermap\.org[^\s'\"<>]*")
+_OWM_LOCATION_PARAM_RE = re.compile(r"(?i)([?&](?:q|lat|lon)=)[^&\s'\"<>]+")
+_SCRUB_FORMATTER = logging.Formatter()
+
+
+def scrub_sensitive_text(text: str) -> str:
+    """Mask OWM API keys and OWM location query values in free text."""
+    text = _OWM_URL_RE.sub(lambda m: _OWM_LOCATION_PARAM_RE.sub(r"\1[REDACTED]", m.group(0)), text)
+    return _APPID_RE.sub(r"\1[REDACTED]", text)
+
+
 class _SensitiveDataFilter(logging.Filter):
     """Redact fields that could contain credentials before any handler writes them."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        self._scrub_text(record)
         for attr in list(record.__dict__):
             if any(s in attr.lower() for s in _SENSITIVE_KEYS):
                 setattr(record, attr, "[REDACTED]")
@@ -26,6 +44,30 @@ class _SensitiveDataFilter(logging.Filter):
                 for k, v in record.args.items()
             }
         return True
+
+    @staticmethod
+    def _scrub_text(record: logging.LogRecord) -> None:
+        """Mask OWM keys/locations in the message, traceback and stack text.
+
+        Runs before any handler formats the record. The traceback is rendered
+        here (into exc_text, which Formatter.format reuses) so that it can be
+        scrubbed before the first handler writes it.
+        """
+        try:
+            message = record.getMessage()
+        except Exception:
+            message = None
+        if message is not None:
+            scrubbed = scrub_sensitive_text(message)
+            if scrubbed != message:
+                record.msg = scrubbed
+                record.args = None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = _SCRUB_FORMATTER.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = scrub_sensitive_text(record.exc_text)
+        if record.stack_info:
+            record.stack_info = scrub_sensitive_text(record.stack_info)
 
 
 def setup_logging(log_file: str = "", log_level: str = "") -> None:

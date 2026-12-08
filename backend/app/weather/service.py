@@ -12,6 +12,8 @@ HMAC headers.
 """
 import logging
 
+import httpx
+
 from ..config import settings
 from ..models.user import User
 from ..schemas.weather import WeatherResponse
@@ -42,6 +44,7 @@ async def get_weather_for_user(user: User) -> WeatherResponse:
             available=False,
             reason="no_location",
             frost_threshold_f=threshold,
+            zone=user.zone,
         )
 
     api_key = _resolve_api_key(user)
@@ -50,18 +53,32 @@ async def get_weather_for_user(user: User) -> WeatherResponse:
             available=False,
             reason="no_key",
             frost_threshold_f=threshold,
+            zone=user.zone,
         )
 
     try:
         result = await fetch_weather(api_key, user.location, user.zone, _signer)
+        result = result.model_copy(update={"zone": user.zone})
         cache.set(user.id, result)
         return result
-    except Exception:
-        _log.exception("OWM fetch failed for user %d location=%r", user.id, user.location)
+    except Exception as exc:
+        # Never log the exception object, its traceback or the request URL:
+        # httpx's messages carry the full OWM URL, whose query string holds the
+        # API key (appid) and the user's location (q). Log the HTTP status code
+        # and the exception class name only.
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        _log.error(
+            "OWM fetch failed for user %d: %s (HTTP status %s)",
+            user.id,
+            type(exc).__name__,
+            status if status is not None else "n/a",
+            extra={"event_type": "weather_fetch_failed"},
+        )
         return WeatherResponse(
             available=False,
             reason="api_error",
             frost_threshold_f=threshold,
+            zone=user.zone,
         )
 
 
