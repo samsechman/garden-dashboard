@@ -35,4 +35,15 @@ SyslogIdentifier=garden-backup
 # Hardening — mirror the main service
 PrivateTmp=true
 NoNewPrivileges=true
-ReadWritePaths=/opt/garden-dashboard
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+# The only writable path (besides the private /tmp, where the snapshot is
+# staged). It holds what the backup writes or may need to write:
+#   backups/ (BACKUP_DIR; created on first run);
+#   the database directory: opening garden.db may have to roll back a
+#   leftover garden.db-journal, which SQLite does in that directory.
+# If BACKUP_DIR points at a USB drive or network share, add that path here
+# (for example ReadWritePaths=/mnt/garden-backups), or the backup fails with
+# "Read-only file system".
+ReadWritePaths=/opt/garden-dashboard/backend

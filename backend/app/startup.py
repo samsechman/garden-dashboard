@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 def check_production_https(settings: "Settings") -> None:
     """Refuse to start if ENV=production and TLS certificate files are missing.
 
+    Skipped when TLS_TERMINATED_BY_PROXY is true: the reverse proxy holds the
+    certificate and the app serves plain HTTP behind it, so no cert files are
+    needed here.
+
     The pydantic Settings validator already ensures that SSL_CERTFILE and
     SSL_KEYFILE are non-empty strings when ENV=production.  This function
     provides a second layer of defence: it verifies the files actually exist
@@ -25,7 +29,7 @@ def check_production_https(settings: "Settings") -> None:
     Raises:
         RuntimeError: if ENV=production and either cert file is not found.
     """
-    if settings.ENV != "production":
+    if settings.ENV != "production" or settings.TLS_TERMINATED_BY_PROXY:
         return
 
     for path_str, var_name in (
@@ -37,5 +41,7 @@ def check_production_https(settings: "Settings") -> None:
                 f"Cannot start in production mode: {var_name} file not found at "
                 f"{path_str!r}.  Ensure the file exists and is readable by the "
                 "service user.  See README.md for HTTPS setup instructions.  "
-                "Set ENV=development to start without TLS (local development only)."
+                "Set TLS_TERMINATED_BY_PROXY=true if a reverse proxy terminates "
+                "HTTPS, or ENV=development to start without TLS (local "
+                "development only)."
             )

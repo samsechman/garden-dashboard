@@ -46,8 +46,9 @@ graph TD
         FE["React SPA\n(Vite build / index.html)"]
     end
 
-    subgraph "Raspberry Pi (port 443, TLS)"
-        UV["uvicorn\n(ASGI server)"]
+    subgraph "Raspberry Pi"
+        CADDY["Caddy (port 443)\nHTTPS with Tailscale cert\nserves frontend/dist"]
+        UV["uvicorn on 127.0.0.1:8000\n(ASGI server, plain HTTP)"]
         MW["SecurityHeadersMiddleware\n(ASGI, wraps everything)"]
         CORS["CORSMiddleware\n(origin allowlist)"]
         RL["SlowAPIMiddleware\n(per-IP rate limits)"]
@@ -61,7 +62,8 @@ graph TD
         OWM["OpenWeatherMap\nOne Call 3.0 + Geocoding"]
     end
 
-    FE -->|"HTTPS /api/*\ncookie + CSRF header"| UV
+    FE -->|"HTTPS /api/*\ncookie + CSRF header"| CADDY
+    CADDY -->|"HTTP, /api prefix removed\nX-Forwarded-For"| UV
     UV --> MW
     MW --> CORS
     CORS --> RL
@@ -77,7 +79,7 @@ graph TD
 
 ### Request lifecycle
 
-1. The browser sends a request to `https://<pi-ip>/api/<path>`. The httpOnly `access_token` cookie is sent automatically by the browser. For mutating requests (POST/PUT/PATCH/DELETE outside `/auth/`), the frontend also attaches an `X-CSRF-Token` header carrying the value read from the readable `csrf_token` cookie.
+1. The browser sends a request to `https://garden.TAILNET.ts.net/api/<path>`. Caddy terminates HTTPS and forwards it to uvicorn on `127.0.0.1:8000` as `/<path>` (prefix removed), adding `X-Forwarded-For`; uvicorn takes the client address from that header because the request comes from `127.0.0.1` (see [Deployment](#12-deployment)). The httpOnly `access_token` cookie is sent automatically by the browser. For mutating requests (POST/PUT/PATCH/DELETE outside `/auth/`), the frontend also attaches an `X-CSRF-Token` header carrying the value read from the readable `csrf_token` cookie.
 2. uvicorn hands the ASGI scope to `SecurityHeadersMiddleware`, which intercepts the `http.response.start` message on the way back out to inject security headers on *every* response (including 500s that bypass FastAPI's exception handlers).
 3. `CORSMiddleware` checks the `Origin` header against `settings.allowed_origins_list` and either adds CORS headers or blocks the request.
 4. `SlowAPIMiddleware` applies the per-IP rate limit (120/minute default; tighter on the auth routes), returning a generic 429 if exceeded.
@@ -90,7 +92,7 @@ graph TD
 
 - **Single-process, single-worker** — appropriate for a home Pi serving 1–5 users; no need for a Redis cache, message queue, or load balancer.
 - **SQLite** — zero administration, survives Pi reboots cleanly. The FK pragma is enabled per-connection via a SQLAlchemy event listener (`_set_sqlite_pragma` in `backend/app/database.py`).
-- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) that must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed. In development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`server.proxy` in `frontend/vite.config.ts`).
+- **Frontend served separately** — the frontend is a static build (`frontend/dist/`) that must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed. In production Caddy does this (`backend/deploy/Caddyfile`); in development, Vite's dev server proxies `/api` to uvicorn on port 8000 (`server.proxy` in `frontend/vite.config.ts`).
 - **Hash-based routing** — the SPA uses `react-router-dom` with `HashRouter` (mounted in `main.tsx`). Routes in `App.tsx`: `/` (Dashboard), `/garden`, `/garden-map`, `/settings`; any other path redirects to `/`. URLs look like `/#/garden`, so reload and the browser's back/forward buttons work. Auth gating still lives in `App.tsx`: while `GET /auth/me` is pending it shows "Loading…", and when logged out it shows the login/register screens (which are not routes) whatever the URL. After login the app always lands on the dashboard; returning to the previously requested page is a possible future improvement. `HashRouter` was chosen because the path after `#` never reaches the server, so the web server needs no "serve `index.html` for unknown paths" rule; `BrowserRouter` would give cleaner URLs but needs that rule.
 
 ---
@@ -103,7 +105,7 @@ graph TD
 |---------|---------|----------------------|
 | **Python** | 3.14 (venv) | Runtime; 3.11+ required (Raspberry Pi OS Bookworm ships 3.11) |
 | **FastAPI** | 0.137.1 | HTTP routing, dependency injection, OpenAPI schema generation |
-| **uvicorn[standard]** | 0.49.0 | ASGI server; runs with `--ssl-certfile/--ssl-keyfile` in production |
+| **uvicorn[standard]** | 0.49.0 | ASGI server; in production plain HTTP on `127.0.0.1:8000` behind Caddy, with `--proxy-headers` |
 | **SQLAlchemy** | 2.0.51 | ORM, query builder, connection pooling; used in the new 2.0 `mapped_column` style |
 | **Alembic** | 1.18.4 | Schema migrations; `render_as_batch=True` for SQLite ALTER TABLE compatibility |
 | **Pydantic** | 2.13.4 | Request/response validation and serialisation; v2 `field_validator`/`model_validator` |
@@ -259,7 +261,8 @@ garden-dashboard/
 │   │   ├── test_auth.py             # Register, login, lockout, protected routes
 │   │   ├── test_security_foundation.py  # Security headers, CORS, global error handler
 │   │   ├── test_signing.py          # sign, verify, replay, FastAPI dependency
-│   │   ├── test_deployment.py       # Settings validation, startup check, systemd file assertions
+│   │   ├── test_deployment.py       # Settings validation, startup check, systemd unit and Caddyfile assertions
+│   │   ├── test_proxy_tls.py        # TLS_TERMINATED_BY_PROXY config matrix; production app behind a proxy
 │   │   ├── test_rotate_keys.py      # Key rotation: no-op, single, multi, MultiFernet, errors
 │   │   ├── test_backup.py           # backup_db.py: archive contents, integrity, pruning, permissions
 │   │   ├── test_migrations.py       # Fresh DB stamped at head; upgrade from the previous revision; one head
@@ -284,7 +287,8 @@ garden-dashboard/
 │   │   └── test_logging.py          # httpx/httpcore loggers stay at WARNING (no API key in logged URLs)
 │   │
 │   ├── deploy/
-│   │   ├── garden.service           # systemd unit file for the app (uvicorn, TLS, hardening)
+│   │   ├── Caddyfile                # Caddy site: HTTPS (Tailscale cert), dist/ + /api/* → 127.0.0.1:8000
+│   │   ├── garden.service           # systemd unit file for the app (uvicorn on 127.0.0.1:8000, hardening)
 │   │   ├── garden-backup.service    # systemd oneshot unit that runs backup_db.py
 │   │   └── garden-backup.timer      # Daily timer for garden-backup.service (Persistent=true)
 │   ├── backup_db.py                 # VACUUM INTO snapshot + .env → gzip archive; prunes to 14
@@ -405,7 +409,7 @@ garden-dashboard/
 
 Defines the FastAPI app with a lifespan context manager that:
 1. Calls `setup_logging()` (rotating file + console, with sensitive-field filter)
-2. Calls `check_production_https(settings)` — raises `RuntimeError` if production and cert files are missing
+2. Calls `check_production_https(settings)` — raises `RuntimeError` if production and cert files are missing (skipped when `TLS_TERMINATED_BY_PROXY=true`)
 3. Prepares the database via `init_database(engine)` (`app/db_init.py`): on a database with no app tables it creates the schema with `Base.metadata.create_all()` and records the head migration revision in `alembic_version`; it never migrates an existing database, and it raises (so the app does not start) if an existing database records a revision other than head (see [Schema evolution](#schema-evolution-alembic-migrations))
 4. Seeds the plant catalog via `seed_plants(db)`
 
@@ -428,7 +432,7 @@ In production (`ENV=production`): `/docs`, `/redoc`, and `/test-crash` are all a
 `Settings(BaseSettings)` loads from `.env` and validates at startup:
 - `SECRET_KEY` and `JWT_SECRET_KEY` must be ≥ 32 characters.
 - `FIELD_ENCRYPTION_KEY` must be one or more valid Fernet keys (comma-separated for rotation). The `fernet` property returns a `MultiFernet` so the first key encrypts new data and all keys can decrypt.
-- When `ENV=production`, `SSL_CERTFILE` and `SSL_KEYFILE` must both be non-empty (enforced by `model_validator`).
+- When `ENV=production`, `SSL_CERTFILE` and `SSL_KEYFILE` must both be non-empty unless `TLS_TERMINATED_BY_PROXY` is true (enforced by `model_validator`).
 - `allowed_origins_list` parses the comma-separated `ALLOWED_ORIGINS` string into a list.
 
 The module-level singleton `settings = Settings()` is imported everywhere. If any validation fails the process exits before FastAPI starts serving.
@@ -982,6 +986,8 @@ All DB access uses SQLAlchemy ORM queries or parameterised `text()` calls with `
 
 `CORSMiddleware` is configured with `allow_origins=settings.allowed_origins_list` — a parsed list from the `ALLOWED_ORIGINS` env var. Wildcards are never used. Unknown origins are not reflected. Allowed methods: `GET, POST, PUT, DELETE, PATCH`. Allowed headers: `Authorization, Content-Type, X-CSRF-Token`.
 
+In production behind Caddy the page and the API share one origin, so the app's own requests never use CORS, and `ALLOWED_ORIGINS` is left empty: no other origin gets CORS access.
+
 Tests confirm this in `test_security_foundation.py:TestCORS`.
 
 ### Security headers (every response)
@@ -997,6 +1003,8 @@ Applied by `SecurityHeadersMiddleware` on every HTTP response including 500s:
 | `Referrer-Policy` | `no-referrer` | No referrer header on cross-origin requests |
 
 The middleware catches unhandled exceptions and returns a generic 500 response *with security headers* (`SecurityHeadersMiddleware.__call__` in `backend/app/middleware/security_headers.py`). This matters because FastAPI's `ServerErrorMiddleware` sits outside the middleware stack and would bypass header injection.
+
+The middleware covers API responses only. In production Caddy serves the frontend's HTML, JS, CSS and fonts, and `backend/deploy/Caddyfile` sets the same five headers on them, with one difference: the CSP is `default-src 'self'; img-src 'self' https://openweathermap.org`, because the weather widget loads its icons from `openweathermap.org`. The built frontend has no inline scripts or `<style>` blocks, its fonts are self-hosted (`@fontsource/manrope`, bundled into `assets/`), and React sets `style` props through the DOM, which CSP allows. `tests/test_deployment.py` checks that the Caddyfile's headers match the middleware's.
 
 ### Error response sanitisation
 
@@ -1035,11 +1043,11 @@ Per-user OWM API keys are encrypted at rest using `cryptography.fernet.MultiFern
 
 ### TLS enforcement (production)
 
-Two layers:
-1. `Settings.validate_production_requirements` (pydantic `model_validator`) raises `ValidationError` at startup if `ENV=production` and either SSL path is empty.
-2. `check_production_https(settings)` (`backend/app/startup.py`) checks that the cert files actually *exist on disk* before the server accepts connections.
+In the supported setup Caddy terminates HTTPS (see [Deployment](#12-deployment)) and `.env` sets `TLS_TERMINATED_BY_PROXY=true`. Without that flag, production requires the app's own certificate, in two layers:
+1. `Settings.validate_production_requirements` (pydantic `model_validator`) raises `ValidationError` at startup if `ENV=production`, `TLS_TERMINATED_BY_PROXY` is false and either SSL path is empty.
+2. `check_production_https(settings)` (`backend/app/startup.py`) checks that the cert files actually *exist on disk* before the server accepts connections (skipped when the flag is true).
 
-In production, uvicorn is launched with `--ssl-certfile` and `--ssl-keyfile` by the systemd unit.
+The flag changes only which of the two is required. Everything that exists because the browser talks HTTPS depends on `ENV=production` alone: the `Secure` and `SameSite=Strict` cookie attributes and the HSTS header (`tests/test_proxy_tls.py` starts the app in production with the flag and checks both).
 
 ### Log sanitisation
 
@@ -1066,12 +1074,16 @@ When `ENV=production`:
 `backend/deploy/garden.service` includes:
 
 ```ini
+User=garden              # runs as unprivileged garden service account
 PrivateTmp=true          # private /tmp namespace
 NoNewPrivileges=true     # process cannot gain new privileges
-AmbientCapabilities=CAP_NET_BIND_SERVICE  # bind port 443 as non-root
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-User=garden              # runs as unprivileged garden service account
+ProtectSystem=strict     # the whole filesystem is read-only to the service ...
+ReadWritePaths=/opt/garden-dashboard/backend   # ... except this directory
+ProtectHome=true         # /home, /root and /run/user are inaccessible
+PrivateDevices=true      # no access to physical devices
 ```
+
+uvicorn binds `127.0.0.1:8000`, an unprivileged port, so no capabilities are granted. `/opt/garden-dashboard/backend` is writable because the service writes `garden.db` and SQLite's `garden.db-journal` next to it, and `logs/`. `garden-backup.service` has the same lines; it also writes `backups/` (inside that directory) and stages the snapshot in its private `/tmp`. If `DATABASE_URL`, `LOG_FILE` or `BACKUP_DIR` point outside `/opt/garden-dashboard/backend` (for example backups on a USB drive), add those directories to `ReadWritePaths` in the unit. These units have not yet been run on a Pi.
 
 ### Dependency vulnerability posture
 
@@ -1080,6 +1092,8 @@ All Python dependencies are pinned to exact versions: runtime packages in `requi
 ### HTTP rate limiting
 
 HTTP Rate limiting is applied per-IP via `slowapi`: global default of 120 requests/minute, tightened to 10/minute on `/auth/login` and 5/hour on `/auth/register`. No fail2ban integration.
+
+Behind Caddy every request reaches uvicorn from `127.0.0.1`. The service unit runs uvicorn with `--proxy-headers --forwarded-allow-ips=127.0.0.1`, so uvicorn replaces the client address with the one in Caddy's `X-Forwarded-For` header, and the limiter and the login/lockout logs see the real client. The app code itself never reads `X-Forwarded-For`; a request from any other address cannot set it.
 
 
 ### Session revocation (token versioning)
@@ -1102,7 +1116,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
-**Total collected**: **790 tests** across 28 test files.
+**Total collected**: **831 tests** across 29 test files.
 
 **Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
 
@@ -1115,7 +1129,8 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 | `test_auth.py` | Registration (valid, duplicate, invalid username/password), login (success, wrong password, unknown user), lockout (5 failures, lock blocks correct pwd, counter invariant while locked, lock expiry, counter reset), protected routes (valid/missing/invalid/expired/tampered tokens) |
 | `test_security_foundation.py` | All 5 security headers on success/404/500, global exception handler (generic message, no traceback/path leakage), CORS (unknown origin blocked, allowed origin reflected, preflight) |
 | `test_signing.py` | `sign()` header structure, `verify()` accept/reject (expired past/future, wrong key, bad timestamp, tampered sig, wrong endpoint, wrong method, different secrets, replay, nonce not consumed on bad sig), anomaly logging, FastAPI dependency integration |
-| `test_deployment.py` | Settings validator (production requires both SSL paths), `check_production_https` (missing cert/key/both, files exist, dev/test no-op, error message content), systemd service file assertions (13 assertions on directives), production endpoint policy (docs/redoc/crash absent) |
+| `test_deployment.py` | Settings validator (production requires both SSL paths), `check_production_https` (missing cert/key/both, files exist, dev/test no-op, error message content), systemd unit assertions (`garden.service` bound to `127.0.0.1:8000` with `--proxy-headers --forwarded-allow-ips=127.0.0.1`, no TLS flags, port 443 or capabilities; both units: `ProtectSystem=strict`, `ProtectHome`, `PrivateDevices`, exactly one `ReadWritePaths`), `deploy/Caddyfile` (placeholder host, `/api/*` prefix stripped to `127.0.0.1:8000`, `dist/` root, gzip, security headers equal to the middleware's apart from the CSP's `img-src`), production endpoint policy (docs/redoc/crash absent) |
+| `test_proxy_tls.py` | `TLS_TERMINATED_BY_PROXY`: config matrix (production without certs fails without the flag and passes with it, with certs passes, development/test unaffected either way), the flag read from the environment, `check_production_https` skipped with the flag; the real app started in a subprocess with `ENV=production`, the flag and no cert files (temporary database): it starts, cookies are `Secure` + `SameSite=Strict`, HSTS is sent, `/docs` is absent; without the flag it refuses to start |
 | `test_rotate_keys.py` | No-op rotation, single key plaintext preservation, old key cannot decrypt new ciphertext, no .tmp file left behind, multiple users, MultiFernet chain, repeated rotation, DB failure rollback (transition state in .env), missing .env/key error exits |
 | `test_migrations.py` | On temporary database files: app startup on an empty or missing file ends at head, `alembic upgrade head` is then a no-op, and the schema matches the models; a `create_all()`-only database is stamped only if it matches the models exactly; a database at an older revision is not changed at startup; the two latest migrations upgrade a hand-written database at `783b7eac7150` with sample rows (rows kept, `heat_sensitive` backfilled, `PRAGMA foreign_key_check` clean, no drift); the chain has one base and one head; startup never calls `logging.config.fileConfig` and the app's loggers and sensitive-data filter survive |
 | `test_backup.py` | `backup_db.py`: archive contents (db + .env), `VACUUM INTO` integrity failure handling, retention pruning to 14, `700`/`600` permissions on dir and archives |
@@ -1147,7 +1162,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt  # pytest + pytest-asyncio (once per venv)
-pytest                    # run all 790 tests
+pytest                    # run all 831 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
@@ -1308,7 +1323,7 @@ From `garden-dashboard/`:
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt   # test tools are not in requirements.txt (already installed by step 1)
-pytest          # all 790 tests; no .env required
+pytest          # all 831 tests; no .env required
 ```
 
 ```bash
@@ -1322,7 +1337,7 @@ npm run lint        # ESLint (0 errors)
 
 | Behaviour | `ENV=development` | `ENV=production` |
 |-----------|------------------|-----------------|
-| TLS required | No | Yes (hard startup failure) |
+| TLS required | No | Yes: the app's own cert files, or `TLS_TERMINATED_BY_PROXY=true` behind Caddy (hard startup failure otherwise) |
 | `/docs` and `/redoc` | Available | Disabled |
 | `/test-crash` endpoint | Available | Absent |
 
@@ -1330,13 +1345,21 @@ npm run lint        # ESLint (0 errors)
 
 ## 12. Deployment
 
-The intended target is a Raspberry Pi running Raspberry Pi OS Bookworm (64-bit). The backend runs as a systemd service on port 443 with TLS.
+The intended target is a Raspberry Pi running Debian 13 (64-bit ARM, Python 3.13), reached over [Tailscale](https://tailscale.com). Three services run on it:
+
+- **tailscaled** puts the Pi on your tailnet and issues an HTTPS certificate for its `*.ts.net` name.
+- **Caddy** listens on port 443, terminates HTTPS with that certificate, serves the built frontend from `/opt/garden-dashboard/frontend/dist`, and forwards `/api/*` to the backend with the `/api` prefix removed (`backend/deploy/Caddyfile`).
+- **garden** (`backend/deploy/garden.service`) runs uvicorn as the `garden` user on `127.0.0.1:8000` only, over plain HTTP. The backend serves only the JSON API, never the frontend, and does not handle TLS itself.
+
+The browser sees a single origin, `https://garden.TAILNET.ts.net` (replace it with your machine's name throughout). This setup has been written and checked on macOS (unit tests, a local uvicorn run, the frontend build) but has **not yet been run on a Pi**; see [Known Limitations](#13-known-limitations--future-work).
+
+`pi` in the commands below stands for your own login user on the Pi. Replace it if your account has a different name.
 
 ### 1 — Prepare the Pi
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y git python3 python3-venv python3-pip openssl curl
+sudo apt install -y git python3 python3-venv python3-pip curl
 
 # Node.js 24 LTS (frontend build; Vite 8 / Vitest 4 / React Router 7 need >= 20.19)
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
@@ -1376,9 +1399,45 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 4 — Configure `.env` for production
+### 4 — Tailscale
 
 ```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up        # opens a login URL; sign in to add the Pi to your tailnet
+```
+
+In the Tailscale admin console, under **DNS**, enable **MagicDNS** and **HTTPS Certificates**. Then note the Pi's full name; it is the site address for Caddy:
+
+```bash
+tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))'
+# e.g. garden.TAILNET.ts.net
+```
+
+### 5 — Let Caddy read Tailscale certificates
+
+Caddy fetches the certificate for a `*.ts.net` name from the local tailscaled, which only hands certificates to root unless told otherwise:
+
+```bash
+echo 'TS_PERMIT_CERT_UID=caddy' | sudo tee -a /etc/default/tailscaled
+sudo systemctl restart tailscaled
+```
+
+### 6 — Install and configure Caddy
+
+```bash
+sudo apt install -y caddy     # creates the caddy user and caddy.service
+
+sudo cp /opt/garden-dashboard/backend/deploy/Caddyfile /etc/caddy/Caddyfile
+# Put your machine's name (from step 4) in place of the placeholder:
+sudo sed -i 's/garden\.TAILNET\.ts\.net/YOUR-NAME.YOUR-TAILNET.ts.net/' /etc/caddy/Caddyfile
+```
+
+The Caddyfile serves `/opt/garden-dashboard/frontend/dist` as static files, forwards `/api/*` to `127.0.0.1:8000` with the prefix removed, compresses responses with gzip, and sets the backend's security headers on the static files, with the CSP extended to allow the weather icons (see [Security headers](#security-headers-every-response)). apt started Caddy with its default page; it loads this file when it is restarted in step 9.
+
+### 7 — Configure `.env` for production
+
+```bash
+cd /opt/garden-dashboard/backend
 cp .env.example .env
 # Fill in all values (see below), then lock ownership to the garden account.
 # pi created the file, so the chown must happen AFTER it is filled in:
@@ -1392,95 +1451,73 @@ Required production values:
 
 ```ini
 ENV=production
+TLS_TERMINATED_BY_PROXY=true
+SSL_CERTFILE=
+SSL_KEYFILE=
+ALLOWED_ORIGINS=
 DATABASE_URL=sqlite:////opt/garden-dashboard/backend/garden.db
-SSL_CERTFILE=/etc/garden/fullchain.pem
-SSL_KEYFILE=/etc/garden/privkey.pem
-ALLOWED_ORIGINS=https://192.168.1.42    # your Pi's LAN IP
 LOG_FILE=/opt/garden-dashboard/backend/logs/garden.log
 ```
 
-### 5 — Generate a TLS certificate
+- `TLS_TERMINATED_BY_PROXY=true` lets `ENV=production` start without certificate files, since Caddy holds the certificate. Production behavior is otherwise unchanged: session cookies are still `Secure` and `SameSite=Strict`, HSTS is still sent, and `/docs` is still off.
+- `ALLOWED_ORIGINS` stays **empty**. The page and the API share one origin, and same-origin requests don't use CORS, so no origin needs to be listed. Leaving it empty means no other site gets CORS access to the API.
 
-#### Option A — Self-signed (local network, recommended)
-
-```bash
-sudo mkdir -p /etc/garden
-sudo openssl req -x509 -newkey rsa:4096 -nodes \
-  -keyout /etc/garden/privkey.pem \
-  -out /etc/garden/fullchain.pem \
-  -days 825 \
-  -subj "/CN=garden.local" \
-  -addext "subjectAltName=IP:192.168.1.42,DNS:garden.local"
-
-sudo chown pi:pi /etc/garden/privkey.pem /etc/garden/fullchain.pem
-sudo chmod 600 /etc/garden/privkey.pem
-sudo chmod 644 /etc/garden/fullchain.pem
-```
-
-To remove browser warnings, install `fullchain.pem` as a trusted CA on each device:
-- **macOS**: double-click `.pem` → Keychain Access → Always Trust
-- **iOS**: AirDrop → Settings → Profile Downloaded → Install → General → About → Certificate Trust Settings
-- **Android**: Settings → Security → Install from storage
-- **Windows**: double-click → Install Certificate → Local Machine → Trusted Root Certification Authorities
-
-#### Option B — Let's Encrypt (Pi with public domain)
-
-```bash
-sudo apt install -y certbot
-sudo certbot certonly --standalone -d yourdomain.example.com
-```
-
-Set in `.env`:
-```ini
-SSL_CERTFILE=/etc/letsencrypt/live/yourdomain.example.com/fullchain.pem
-SSL_KEYFILE=/etc/letsencrypt/live/yourdomain.example.com/privkey.pem
-```
-
-Auto-renewal hook:
-```bash
-printf '#!/bin/sh\nsystemctl restart garden\n' | \
-  sudo tee /etc/letsencrypt/renewal-hooks/deploy/restart-garden.sh
-sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/restart-garden.sh
-```
-
-### 6 — Build the frontend
+### 8 — Build the frontend
 
 ```bash
 cd /opt/garden-dashboard/frontend
 npm install
-npm run build   # outputs to frontend/dist/
+npm run build   # outputs to /opt/garden-dashboard/frontend/dist/
 ```
 
-The backend serves only the JSON API. The built frontend must be served by a web server from the root of its origin, with requests to `/api/*` forwarded to the backend with the `/api` prefix removed (as `vite.config.ts` does in development). This production setup is not yet documented or tested; see [Known Limitations](#13-known-limitations--future-work).
-
-Because the app uses `HashRouter`, every page lives under the root document (`/#/garden`, `/#/settings`, …): the web server only needs to serve `index.html` and the static assets at the root, and no "fall back to `index.html` for unknown paths" rule is required.
-
-### 7 — Install the systemd service
+The build must end up in `/opt/garden-dashboard/frontend/dist`, the `root` in the Caddyfile: `index.html`, `favicon.svg` and `assets/` (the hashed JS and CSS bundles and the self-hosted Manrope fonts). Build it on the Pi as `pi`, as above. The files must be readable by the `caddy` user; with the default umask they are. Check with:
 
 ```bash
+sudo -u caddy test -r /opt/garden-dashboard/frontend/dist/index.html && echo readable
+```
+
+Because the app uses `HashRouter`, every page lives under the root document (`/#/garden`, `/#/settings`, …): Caddy only needs to serve `index.html` and the static assets at the root, and no "fall back to `index.html` for unknown paths" rule is required.
+
+### 9 — Install the services and start them in order
+
+Start order: tailscaled (already running since step 4) → garden → Caddy.
+
+```bash
+# 1. The backend
 sudo cp /opt/garden-dashboard/backend/deploy/garden.service \
         /etc/systemd/system/garden.service
-
 sudo systemctl daemon-reload
-sudo systemctl enable garden
-sudo systemctl start garden
+sudo systemctl enable --now garden
 sudo systemctl status garden
+
+# 2. Caddy (apt already enabled and started it with the default config)
+sudo systemctl restart caddy
+sudo systemctl status caddy
 ```
 
-On its first start the service creates `garden.db` (owned by `garden`) at the current migration revision and seeds the plant catalog; `sudo -u garden .venv/bin/alembic current` in `backend/` then shows `… (head)`. Later schema changes are applied only by the update steps (step 9).
+For the daily backup timer, see [Backup & Restore](#backup--restore).
 
-The service unit (`backend/deploy/garden.service`) runs uvicorn as the `garden` user with `CAP_NET_BIND_SERVICE` (to bind port 443 without root), `PrivateTmp=true`, and `NoNewPrivileges=true`. Logs go to the systemd journal (`journalctl -u garden -f`) and to the rotating file at `LOG_FILE`.
+On its first start the service creates `garden.db` (owned by `garden`) at the current migration revision and seeds the plant catalog; `sudo -u garden .venv/bin/alembic current` in `backend/` then shows `… (head)`. Later schema changes are applied only by the update steps (step 11).
 
-### 8 — Verify
+The service unit runs uvicorn as the `garden` user, bound to `127.0.0.1:8000` with `--proxy-headers --forwarded-allow-ips=127.0.0.1`, so rate limiting and the login logs see the client address Caddy reports, not `127.0.0.1`. It needs no capabilities and makes the filesystem read-only except `/opt/garden-dashboard/backend` (see [systemd service hardening](#systemd-service-hardening)). Logs go to the systemd journal (`journalctl -u garden -f`) and to the rotating file at `LOG_FILE`.
 
-```bash
-curl -k https://192.168.1.42/health
-# {"status":"ok"}
-```
+### 10 — First checks
 
-(`-k` for self-signed certs; use the trusted cert from step 4 in your browser.)
+On the Pi:
 
-### 9 — Updating
+- [ ] `curl -s http://127.0.0.1:8000/health` returns `{"status":"ok"}`.
+- [ ] `journalctl -u caddy -n 50` shows the certificate for your `*.ts.net` name obtained, with no permission errors from tailscaled (if there are, recheck step 5).
+
+From another device on the tailnet:
+
+- [ ] `https://garden.TAILNET.ts.net` opens with a valid certificate (no browser warning).
+- [ ] `curl https://garden.TAILNET.ts.net/api/health` returns `{"status":"ok"}`.
+- [ ] Register or log in. In the browser's developer tools, the `access_token` and `csrf_token` cookies are `Secure` and `SameSite=Strict`, and `access_token` is `HttpOnly`.
+- [ ] The browser console shows **no Content-Security-Policy errors** on the login page, the dashboard, the garden pages and settings. With a weather key configured, the weather icons load.
+- [ ] The response headers for `/` and for `/api/auth/me` both include `Strict-Transport-Security` and `Content-Security-Policy`.
+- [ ] After one failed login, `/opt/garden-dashboard/backend/logs/garden.log` shows the device's Tailscale address (`100.x.y.z`), not `127.0.0.1`.
+
+### 11 — Updating
 
 `git pull`, `pip install` and `npm run build` run as `pi` (group write access covers them). The backup and the migration run as `garden`, because `.env` is readable only by `garden` and the service created `garden.db`. Restarting the service always needs `sudo`.
 
@@ -1494,6 +1531,8 @@ sudo -u garden .venv/bin/alembic upgrade head        # 3. apply new migrations (
 cd ../frontend && npm install && npm run build
 sudo systemctl start garden                          # 4. restart
 ```
+
+Caddy serves the new `dist/` files as soon as the build finishes; it needs a reload only when `/etc/caddy/Caddyfile` changes (`sudo systemctl reload caddy`).
 
 The app never migrates the database by itself. If it starts on a database that is behind, it refuses to start and logs "Database is at revision …, older than this code's revision … Refusing to start."; run steps 1 and 3. If the error says the revision "is not in this code's migration chain", the database was upgraded by newer or different code: `alembic upgrade head` will not help; check out the matching code or restore a backup. `sudo -u garden .venv/bin/alembic current` shows the revision (`… (head)` when up to date). If `alembic upgrade head` fails, restore the backup from step 1 (below) and check out the previous code.
 
@@ -1631,7 +1670,7 @@ sudo -u garden .venv/bin/python backup_db.py
 
 6. **Verify:**
    ```bash
-   curl https://<pi-address>/health   # should return {"status":"ok"}
+   curl https://garden.TAILNET.ts.net/api/health   # should return {"status":"ok"}
    ```
    Then log in via the browser to confirm the app is working.
 
@@ -1655,7 +1694,7 @@ sudo -u garden .venv/bin/python backup_db.py
 
 **CI is configured but has not yet run.** The workflow at `.github/workflows/ci.yml` pins Python (`.python-version`, 3.11) and Node (`.nvmrc`, 24) and has four jobs: backend (pytest), frontend (ESLint, build, Vitest), e2e (Playwright) and audit (pip-audit, npm audit); Dependabot is configured in `.github/dependabot.yml`. At the time of writing neither had run on GitHub: the repository had not been pushed, and the workflow triggers on `main` while the local branch is `master`. Until a run passes, the suites have only been run by hand (on macOS with Python 3.14).
 
-**Production serving of the frontend is not yet documented or tested.** The backend serves only the JSON API. Running the built frontend in production requires a reverse proxy (or equivalent) that serves `frontend/dist/` and forwards `/api/*` to uvicorn with the `/api` prefix stripped. No nginx/Caddy configuration is included, and how cookies, CSRF, `ALLOWED_ORIGINS`, and TLS behave in that setup has not been verified.
+**The production setup has not been run on a Pi.** Section 12 describes Caddy (HTTPS with a Tailscale certificate, `frontend/dist`, `/api/*` → `127.0.0.1:8000`) in front of the backend, with `backend/deploy/Caddyfile` and the hardened systemd units. What was checked, on macOS only: the config and startup checks, the production app's Secure cookies and HSTS with `TLS_TERMINATED_BY_PROXY=true`, uvicorn's handling of `X-Forwarded-For` from `127.0.0.1`, and the CSP against the frontend build. Not yet run: Caddy itself (including `caddy validate`), the Tailscale certificate, the systemd units (`systemd-analyze verify`, `ProtectSystem=strict` with real writes), and the e2e suite through the proxy.
 
 **Partial frontend test coverage.** 308 Vitest tests pass across 26 files. Covered: the `geometry`, `resize`, `editBox`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync`, `useMoveGesture` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), `AppShell`, `DashboardPage`, `SettingsPage`, `GardenPage` (with `BedCard` stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `FertilizerLogPanel`, the `src/api/` layer, and `WeatherWidget` beyond its alert text. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand.
 
@@ -1683,7 +1722,7 @@ sudo -u garden .venv/bin/python backup_db.py
 - `GardenPage` hides `WeatherWidget` after a failed load; the dashboard doesn't.
 - Real-browser behavior is unverified for number inputs while typing `-`, and for blur on Escape/Enter during a bed rename.
 - End-to-end coverage is a 3-test Playwright smoke suite (`npm run e2e`: Today screen, mouse drag of a bed on the Garden Map, logging moisture on the dashboard). Unit tests fake interact.js, and a real-pointer bug did ship once (a click after a mouse drag deselected the shape; now fixed and pinned by unit tests and the map-drag e2e spec). Other real-pointer flows are not covered end to end: resize handles, dragging a plant inside a bed card, and touch input.
-- Production serving on the Pi (a reverse proxy vs FastAPI serving the built frontend) is not decided or tested. The frontend calls `/api/*`, and opening `dist/` via `file://` doesn't work.
+- The production setup (Caddy + Tailscale + the hardened systemd units, Section 12) is documented but has not been run on a Pi.
 - Recommendations are computed on each request, so they can't be marked done or snoozed. A real to-do feature would need backend persistence.
 - Rainfall is logged by hand only. Observed rainfall isn't pulled from the weather service (the forecast's rain amount and chance are used only to predict rain); fetching observed rainfall automatically, with the manual form as an override, isn't implemented.
 - The Today screen's "N things for the garden" counts every per-plant recommendation, so one need shared by several plants is counted several times.
@@ -1697,7 +1736,7 @@ sudo -u garden .venv/bin/python backup_db.py
 ### Potential future work
 
 - **Frontend refactor (remaining)** — regroup the widest presentational props (`MapCanvas`, `ContainerEditPanel`, `AddContainerForm`); move the remaining fetch-on-mount components onto `useAsync` (after adding a `setData`); extend Vitest coverage to the untested components and the API layer
-- **Document and test production serving of the frontend** — a reverse-proxy setup that serves `frontend/dist/` and forwards `/api/*` (prefix stripped) to uvicorn, with cookies, CSRF, `ALLOWED_ORIGINS`, and TLS verified end to end
+- **Run the production setup on the Pi** — follow Section 12 on the Pi, run `caddy validate` and `systemd-analyze verify`, the first-check list, the backup timer under `ProtectSystem=strict`, and the e2e suite through Caddy
 - **First CI run** — push the repository and get `.github/workflows/ci.yml` (backend, frontend, e2e and audit jobs) passing on GitHub, which also exercises Python 3.11; the workflow and Dependabot config exist but had not yet run at the time of writing
 - Sensor hardware integration (BLE polling loop, background task)
 - Push notifications for high-priority recommendations (e.g. frost alert)

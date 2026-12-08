@@ -13,7 +13,12 @@ Covers:
 - check_production_https is a no-op in development mode (no files needed)
 - check_production_https is a no-op when ENV=test
 - Error message names the missing variable and the bad path
-- systemd service file exists and contains required directives
+- systemd service file exists and contains required directives: loopback
+  bind behind the proxy, proxy-header flags, no TLS/port 443/capabilities,
+  ProtectSystem/ProtectHome/PrivateDevices and the exact ReadWritePaths
+- backup service hardening
+- deploy/Caddyfile: /api prefix stripping, static root, gzip, and the same
+  security headers as SecurityHeadersMiddleware
 """
 import os
 import tempfile
@@ -175,6 +180,47 @@ class TestCheckProductionHttps:
 # ── systemd service file ──────────────────────────────────────────────────────
 
 SERVICE_FILE = Path(__file__).parent.parent / "deploy" / "garden.service"
+BACKUP_SERVICE_FILE = Path(__file__).parent.parent / "deploy" / "garden-backup.service"
+
+
+def _unit_lines(path: Path) -> list[str]:
+    """Directive lines of a unit file, comments dropped, continuations joined."""
+    lines, current = [], ""
+    for raw in path.read_text().splitlines():
+        stripped = raw.strip()
+        if not current and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.endswith("\\"):
+            current += stripped[:-1] + " "
+            continue
+        lines.append(current + stripped)
+        current = ""
+    return lines
+
+
+def _directives(path: Path) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for line in _unit_lines(path):
+        if "=" in line and not line.startswith("["):
+            key, value = line.split("=", 1)
+            out.setdefault(key, []).append(" ".join(value.split()))
+    return out
+
+
+def _exec_start(path: Path) -> str:
+    (value,) = _directives(path)["ExecStart"]
+    return value
+
+
+def _assert_filesystem_hardening(path: Path) -> None:
+    directives = _directives(path)
+    assert directives["ProtectSystem"] == ["strict"]
+    assert directives["ProtectHome"] == ["true"]
+    assert directives["PrivateDevices"] == ["true"]
+    # Exactly one writable path: the backend directory (database + journal,
+    # logs/, backups/). Not the whole install, so the frontend build and
+    # .git stay read-only to the service.
+    assert directives["ReadWritePaths"] == ["/opt/garden-dashboard/backend"]
 
 
 class TestServiceFile:
@@ -194,10 +240,22 @@ class TestServiceFile:
         assert "uvicorn" in content
         assert "app.main:app" in content
 
-    def test_service_uses_ssl_flags(self):
-        content = SERVICE_FILE.read_text()
-        assert "--ssl-certfile" in content
-        assert "--ssl-keyfile" in content
+    def test_service_serves_plain_http_behind_proxy(self):
+        exec_start = _exec_start(SERVICE_FILE)
+        assert "--ssl-certfile" not in exec_start
+        assert "--ssl-keyfile" not in exec_start
+
+    def test_service_binds_loopback_port_8000(self):
+        exec_start = _exec_start(SERVICE_FILE)
+        assert "--host 127.0.0.1" in exec_start
+        assert "--port 8000" in exec_start
+        assert "0.0.0.0" not in exec_start
+
+    def test_service_trusts_proxy_headers_from_loopback_only(self):
+        exec_start = _exec_start(SERVICE_FILE)
+        assert "--proxy-headers" in exec_start.split()
+        assert "--forwarded-allow-ips=127.0.0.1" in exec_start.split()
+        assert "--no-proxy-headers" not in exec_start
 
     def test_service_restarts_on_failure(self):
         content = SERVICE_FILE.read_text()
@@ -222,9 +280,10 @@ class TestServiceFile:
         assert "EnvironmentFile=" in content
         assert ".env" in content
 
-    def test_service_has_capability_for_port_443(self):
-        content = SERVICE_FILE.read_text()
-        assert "CAP_NET_BIND_SERVICE" in content
+    def test_service_has_no_capabilities(self):
+        directives = _directives(SERVICE_FILE)
+        assert "AmbientCapabilities" not in directives
+        assert not any("CAP_NET_BIND_SERVICE" in v for vs in directives.values() for v in vs)
 
     def test_service_has_hardening_directives(self):
         content = SERVICE_FILE.read_text()
@@ -236,9 +295,87 @@ class TestServiceFile:
         assert "StandardOutput=journal" in content
         assert "StandardError=journal" in content
 
-    def test_service_binds_port_443(self):
-        content = SERVICE_FILE.read_text()
-        assert "--port 443" in content
+    def test_service_does_not_bind_port_443(self):
+        assert "443" not in _exec_start(SERVICE_FILE)
+
+    def test_service_filesystem_hardening(self):
+        _assert_filesystem_hardening(SERVICE_FILE)
+
+
+class TestBackupServiceFile:
+    def test_backup_service_filesystem_hardening(self):
+        _assert_filesystem_hardening(BACKUP_SERVICE_FILE)
+
+    def test_backup_service_keeps_existing_hardening(self):
+        directives = _directives(BACKUP_SERVICE_FILE)
+        assert directives["PrivateTmp"] == ["true"]
+        assert directives["NoNewPrivileges"] == ["true"]
+        assert directives["User"] == ["garden"]
+
+
+# ── deploy/Caddyfile ──────────────────────────────────────────────────────────
+
+CADDYFILE = Path(__file__).parent.parent / "deploy" / "Caddyfile"
+
+
+def _caddy_lines() -> list[str]:
+    return [
+        line.strip() for line in CADDYFILE.read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def _caddy_headers() -> dict[str, str]:
+    lines = _caddy_lines()
+    start = lines.index("header {")
+    end = lines.index("}", start)
+    headers = {}
+    for line in lines[start + 1:end]:
+        name, value = line.split(" ", 1)
+        assert value.startswith('"') and value.endswith('"'), line
+        headers[name] = value[1:-1]
+    return headers
+
+
+def _caddy_csp_parts() -> list[str]:
+    return [p.strip() for p in _caddy_headers()["Content-Security-Policy"].split(";")]
+
+
+class TestCaddyfile:
+    def test_site_block_uses_placeholder_hostname(self):
+        assert _caddy_lines()[0] == "garden.TAILNET.ts.net {"
+
+    def test_api_prefix_stripped_and_forwarded_to_loopback(self):
+        lines = _caddy_lines()
+        i = lines.index("handle_path /api/* {")
+        assert lines[i + 1] == "reverse_proxy 127.0.0.1:8000"
+
+    def test_static_files_served_from_dist(self):
+        lines = _caddy_lines()
+        assert "root * /opt/garden-dashboard/frontend/dist" in lines
+        assert "file_server" in lines
+
+    def test_gzip_enabled(self):
+        assert "encode gzip" in _caddy_lines()
+
+    def test_security_headers_match_middleware(self):
+        from app.middleware.security_headers import _SECURITY_HEADERS
+
+        caddy = _caddy_headers()
+        assert set(caddy) == set(_SECURITY_HEADERS)
+        for name, value in _SECURITY_HEADERS.items():
+            if name == "Content-Security-Policy":
+                continue
+            assert caddy[name] == value, name
+
+    def test_csp_is_middleware_csp_plus_weather_icons(self):
+        from app.middleware.security_headers import _SECURITY_HEADERS
+
+        assert _caddy_csp_parts() == [
+            _SECURITY_HEADERS["Content-Security-Policy"],
+            "img-src 'self' https://openweathermap.org",
+        ]
+
 
 
 # ── Production mode: docs and debug endpoints ─────────────────────────────────

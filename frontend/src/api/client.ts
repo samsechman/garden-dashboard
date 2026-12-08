@@ -1,6 +1,7 @@
 // Base URL is /api in all environments.
 // In development Vite proxies /api → http://localhost:8000.
-// In production the backend serves the frontend and handles /api directly.
+// In production Caddy serves the built frontend and forwards /api → the
+// backend on 127.0.0.1:8000, stripping the prefix (backend/deploy/Caddyfile).
 const API_BASE = '/api'
 
 function getCsrfToken(): string {

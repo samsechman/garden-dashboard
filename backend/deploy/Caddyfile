@@ -1,0 +1,54 @@
+# Garden Dashboard — Caddy site configuration
+#
+# Caddy terminates HTTPS with a certificate from Tailscale, serves the built
+# frontend and forwards /api/* to the backend on 127.0.0.1:8000 with the /api
+# prefix removed (the same rewrite the Vite dev server does in development).
+#
+# Installation (see README.md → Deployment):
+#   sudo cp /opt/garden-dashboard/backend/deploy/Caddyfile /etc/caddy/Caddyfile
+#   Replace garden.TAILNET.ts.net below with the machine's full Tailscale name
+#   (shown by `tailscale status` or in the Tailscale admin console).
+#   sudo systemctl reload caddy
+#
+# Certificates: for a *.ts.net name Caddy fetches the certificate from the
+# local tailscaled automatically. That needs HTTPS certificates enabled in the
+# Tailscale admin console and TS_PERMIT_CERT_UID=caddy in
+# /etc/default/tailscaled.
+#
+# Client IP: reverse_proxy sends X-Forwarded-For with the address of the
+# client that connected to Caddy (Caddy ignores any X-Forwarded-For the client
+# sent, since no trusted_proxies are configured) and X-Forwarded-Proto: https.
+# uvicorn trusts these headers only from 127.0.0.1 (--proxy-headers
+# --forwarded-allow-ips=127.0.0.1 in garden.service), so rate limiting and the
+# login logs see the real client address.
+
+garden.TAILNET.ts.net {
+	encode gzip
+
+	# API: /api/auth/login -> http://127.0.0.1:8000/auth/login.
+	# The backend sets its own security headers on these responses.
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Everything else: the static frontend build. The app uses HashRouter, so
+	# no fallback to index.html for unknown paths is needed.
+	handle {
+		root * /opt/garden-dashboard/frontend/dist
+
+		# The same headers SecurityHeadersMiddleware sets on API responses
+		# (backend/app/middleware/security_headers.py), with one addition to
+		# the CSP: img-src allows https://openweathermap.org, where the
+		# weather widget loads its icons. tests/test_deployment.py keeps these
+		# in step with the middleware.
+		header {
+			X-Frame-Options "DENY"
+			X-Content-Type-Options "nosniff"
+			Content-Security-Policy "default-src 'self'; img-src 'self' https://openweathermap.org"
+			Strict-Transport-Security "max-age=63072000; includeSubDomains"
+			Referrer-Policy "no-referrer"
+		}
+
+		file_server
+	}
+}

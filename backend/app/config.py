@@ -35,9 +35,15 @@ class Settings(BaseSettings):
     # CORS — stored as a comma-separated string, parsed into a list via property
     ALLOWED_ORIGINS: str = "http://localhost:5173"
 
-    # HTTPS (production only)
+    # HTTPS (production only). Either uvicorn serves TLS itself with these
+    # files, or TLS_TERMINATED_BY_PROXY=true says a reverse proxy in front
+    # (Caddy, see deploy/Caddyfile) terminates HTTPS and the app serves plain
+    # HTTP on loopback. The flag changes only which of the two is required at
+    # startup: the Secure cookie flag, HSTS and SameSite depend on ENV alone,
+    # because the browser still talks HTTPS.
     SSL_CERTFILE: str = ""
     SSL_KEYFILE: str = ""
+    TLS_TERMINATED_BY_PROXY: bool = False
 
     # Logging
     LOG_LEVEL: str = "INFO"
@@ -91,9 +97,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_requirements(self) -> "Settings":
-        if self.ENV == "production" and not (self.SSL_CERTFILE and self.SSL_KEYFILE):
+        if (
+            self.ENV == "production"
+            and not self.TLS_TERMINATED_BY_PROXY
+            and not (self.SSL_CERTFILE and self.SSL_KEYFILE)
+        ):
             raise ValueError(
-                "SSL_CERTFILE and SSL_KEYFILE must be set when ENV=production. "
+                "SSL_CERTFILE and SSL_KEYFILE must be set when ENV=production, "
+                "unless TLS_TERMINATED_BY_PROXY=true (HTTPS terminated by a "
+                "reverse proxy in front of the app). "
                 "See README.md for HTTPS setup instructions."
             )
         return self
