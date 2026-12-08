@@ -1,6 +1,14 @@
 # Environment — never commit secrets
 .env
 *.env
+.env.*
+!.env.example
+
+# Backups, keys and certificates — never commit
+backend/backups/
+*.tar.gz
+*.pem
+*.key
 
 # Python
 __pycache__/
@@ -19,6 +27,7 @@ env/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite*
 
 # Logs
 backend/logs/

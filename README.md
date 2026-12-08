@@ -1003,7 +1003,7 @@ In production, uvicorn is launched with `--ssl-certfile` and `--ssl-keyfile` by 
 
 ### Log sanitisation
 
-`_SensitiveDataFilter` (`backend/app/logging_config.py:13`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted.
+`_SensitiveDataFilter` (`backend/app/logging_config.py:13`) is applied to both the rotating file handler and the console handler. It redacts any `LogRecord` attribute whose name contains any of `{password, api_key, token, secret, fernet, jwt, key, credential}`. If `record.args` is a dict, keys matching those terms are also redacted. Free-form message text is not scrubbed, so `setup_logging()` also pins the `httpx` and `httpcore` loggers to WARNING regardless of `LOG_LEVEL`: at INFO they log full request URLs, which for OpenWeatherMap include the `appid` API key and the location query (covered by `tests/test_logging.py`).
 
 ### Logging configuration
 
@@ -1100,7 +1100,8 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 ```bash
 cd backend
 source .venv/bin/activate
-pytest                    # run all 675 tests
+pip install -r requirements-dev.txt  # pytest + pytest-asyncio (once per venv)
+pytest                    # run all 677 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
@@ -1198,13 +1199,13 @@ Leave `SSL_CERTFILE` and `SSL_KEYFILE` empty and `ENV=development` for local use
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 The lifespan creates all DB tables and seeds the plant catalog on first start. The SQLite file is `backend/garden.db`.
 
-`requirements-dev.txt` adds pip-audit on top of `requirements.txt` for local vulnerability scanning — it is not installed on the Pi (Section 12 installs only from `requirements.txt`).
+`requirements-dev.txt` includes `requirements.txt` and adds the test tools (pytest, pytest-asyncio) and pip-audit. Developers and CI install `requirements-dev.txt`; it is not installed on the Pi (Section 12 installs only from `requirements.txt`).
 
 ### 3 — Frontend
 
@@ -1221,7 +1222,8 @@ npm run dev     # Vite dev server on http://localhost:5173
 ```bash
 cd backend
 source .venv/bin/activate
-pytest          # all 675 tests; no .env required
+pip install -r requirements-dev.txt   # test tools are not in requirements.txt
+pytest          # all 677 tests; no .env required
 ```
 
 ```bash
@@ -1437,8 +1439,9 @@ If phase 3 (`.env` write) fails, the database is already correct — manually se
 Never run `pip install --upgrade` across all packages at once. Update one package at a time:
 ```bash
 pip install --upgrade <package>
-pip freeze > requirements.txt  # update the pinned version
-pytest                          # verify nothing broke
+# pin the new version by hand: requirements.txt for runtime packages,
+# requirements-dev.txt for test/dev tools (do not `pip freeze` over either file)
+pytest                          # verify nothing broke (needs requirements-dev.txt)
 ```
 
 ### Vulnerability scanning (pip-audit)

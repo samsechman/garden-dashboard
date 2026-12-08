@@ -18,12 +18,16 @@ python-dotenv==1.2.2
 # Authentication and cryptography
 bcrypt==5.0.0
 python-jose[cryptography]==3.5.0
-cryptography==49.0.0
+cryptography==50.0.0
 
 # Rate limiting
 slowapi==0.1.10
 
-# Testing
-pytest==9.1.0
-pytest-asyncio==1.4.0
+# HTTP client (OpenWeatherMap)
 httpx==0.28.1
+
+# Transitive dependencies pinned for security advisories (2026-12-07)
+anyio==4.14.2          # via starlette, httpx; PYSEC-2026-4023/4024/4025
+certifi==2026.11.20    # via httpx; PYSEC-2026-4320 fixed in 2026.10.18
+
+# Test-only packages (pytest, pytest-asyncio) live in requirements-dev.txt

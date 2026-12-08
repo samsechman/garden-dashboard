@@ -67,6 +67,13 @@ def setup_logging(log_file: str = "", log_level: str = "") -> None:
     root.addHandler(file_handler)
     root.addHandler(console_handler)
 
+    # httpx/httpcore log every request URL at INFO, and OpenWeatherMap URLs
+    # carry the appid (API key) and the location query string. Pin these
+    # third-party loggers to WARNING regardless of LOG_LEVEL so the key never
+    # reaches the log file or the journal.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
 
 def get_security_logger() -> logging.Logger:
     return logging.getLogger(SECURITY_LOGGER_NAME)

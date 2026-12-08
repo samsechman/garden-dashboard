@@ -1,3 +1,10 @@
-# Dev-only tools — not installed on the Pi. Pinned 2026-06-20.
 -r requirements.txt
+# Dev and test tools — not installed on the Pi. Developers and CI install this
+# file; production installs requirements.txt only.
+
+# Testing
+pytest==9.1.0
+pytest-asyncio==1.4.0
+
+# Vulnerability scanning (pinned 2026-06-20)
 pip-audit==2.10.1
