@@ -132,6 +132,7 @@ graph TD
 | **@testing-library/react** | 16.3.2 | Component rendering and queries in tests |
 | **@testing-library/jest-dom** | 6.9.1 | Extra DOM matchers; registered in `src/test/setup.ts` |
 | **@testing-library/user-event** | 14.6.1 | Simulates real user interactions (typing, clicking) in tests |
+| **@playwright/test** | 1.65.2 | End-to-end smoke tests in a real Chromium (`e2e/`, `playwright.config.ts`) |
 | **eslint** | 10.3.0 | Linting |
 | **typescript-eslint** | 8.59.2 | TypeScript parser/rules for ESLint |
 | **eslint-plugin-react-hooks** | 7.1.1 | Hook rules (deps, ordering, immutability) |
@@ -369,11 +370,17 @@ garden-dashboard/
     │   └── assets/                  # hero.png, react.svg, vite.svg
     ├── public/                      # favicon.svg, icons.svg (served as-is)
     ├── index.html                   # Vite entry point
-    ├── vite.config.ts               # /api proxy → http://localhost:8000; Vitest `test` config
+    ├── e2e/                         # Playwright smoke suite (npm run e2e); not collected by Vitest
+    │   ├── global-setup.ts          # Throwaway backend + temp DB, Vite on :5174, register/login once
+    │   ├── env.ts                   # Ports, paths, storage-state location
+    │   ├── helpers/api.ts           # Create beds/plants through the API (with X-CSRF-Token)
+    │   └── *.spec.ts                # today, map-drag, moisture
+    ├── playwright.config.ts         # Chromium, 390x844, trace on first retry, artifacts on failure
+    ├── vite.config.ts               # /api proxy → API_PROXY_TARGET or http://localhost:8000; Vitest `test` config
     ├── eslint.config.js             # Flat config: js, typescript-eslint, react-hooks, react-refresh
     ├── tsconfig.json                # Project references root
     ├── tsconfig.app.json            # App compiler options (src/)
-    ├── tsconfig.node.json           # Compiler options for vite.config.ts
+    ├── tsconfig.node.json           # Compiler options for vite.config.ts, playwright.config.ts and e2e/
     ├── .env.example                 # Optional VITE_API_URL override for the dev proxy
     ├── README.md                    # Vite template readme (not project documentation)
     ├── package.json                 # React 19, TypeScript 6, Vite 8, Vitest 4
@@ -1138,6 +1145,16 @@ npm test                  # run all 304 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
+### End-to-end smoke tests
+
+Three Playwright specs in `frontend/e2e/` drive the real app in Chromium at a 390x844 phone viewport: the Today screen after login (heading, bottom navigation, section labels, weather fallback), dragging a bed on the Garden Map with real mouse input (it stays selected, Save persists the new X/Y, reload shows it), and logging soil moisture from a dashboard bed card (the reading shows and the dashboard is refetched). The global setup starts a separate backend from `backend/.venv` on port 8765 with its working directory and SQLite file in a fresh temp directory (so `backend/.env`, `garden.db`, logs and backups are never touched), plus a Vite dev server on port 5174 proxying `/api` to it via `API_PROXY_TARGET`. It registers and logs in a fresh account once through the real UI with a random password, saves the cookies for all tests, and deletes the temp directory and session on teardown. No weather key is set, so no third-party calls are made. It refuses to start if either port is in use.
+
+```bash
+cd frontend
+npx playwright install chromium   # first time only
+npm run e2e                       # 3 tests; reports in playwright-report/, failure artifacts in test-results/
+```
+
 **Conventions**: no global test APIs — import `describe`/`it`/`expect`/`vi` explicitly from `vitest`. Anything that depends on the current time uses `vi.useFakeTimers()` + `vi.setSystemTime()` and restores real timers in `afterEach`; in component tests that use user-event, fake only the clock with `vi.useFakeTimers({ toFake: ['Date'] })` so user-event's own timers keep running. Build local-time dates with the `new Date(y, m, d, …)` constructor rather than ISO strings so tests don't depend on the machine's timezone. Hooks are tested with `renderHook` from `@testing-library/react`; to control when an async load settles, return a promise from a small `deferred()` helper and resolve it inside `act()` (see `useAsync.test.ts`). For components that call an API function inside a click/submit handler (not on mount), mock the relevant `src/api/*.ts` module with `vi.mock()` at the top of the test file (see `LoginPage.test.tsx`). For datetime-local and range inputs, set the value with `fireEvent.change` rather than typing. **Components that fetch on mount** use the same `vi.mock()` of the API module, reset with `vi.resetAllMocks()` in `beforeEach`; each test sets the mount call's result (`mockResolvedValue`/`mockRejectedValue`), asserts the loading state synchronously right after `render`, then `await`s a `findBy*` query for the loaded state before interacting, so no state update lands outside `act()` (see `MoistureWidget.test.tsx`). **Canvas tests** mock `interactjs` with a recording fake (each `draggable()` call stores the node, its listeners and an `unset()` spy; see `useResizeGesture.test.tsx`) and drive gestures by calling those listeners inside `act()`. They stub `SVGElement.prototype.getBoundingClientRect` to report each element's own `width`/`height` attributes at `(0, 0)`, since jsdom reports zero size; that makes the screen-to-SVG scale 1, so expected inches can be hand-computed (written in comments next to each expectation). Characterization tests that pin down behavior which may be a bug are marked with a `// CURRENT BEHAVIOR, possibly a bug:` comment, so a later fix knows to flip them.
 
 ---
@@ -1562,7 +1579,7 @@ python backup_db.py
 - `SettingsForm` keeps an unneeded `data?.has_api_key` optional chain.
 - `GardenPage` hides `WeatherWidget` after a failed load; the dashboard doesn't.
 - Real-browser behavior is unverified for number inputs while typing `-`, and for blur on Escape/Enter during a bed rename.
-- No end-to-end tests. Unit tests fake interact.js, so real pointer behavior is covered only by manual checks, and a bug of this kind did ship once (a click after a mouse drag deselected the shape; now fixed and pinned by tests). A small Playwright smoke suite is planned.
+- End-to-end coverage is a 3-test Playwright smoke suite (`npm run e2e`: Today screen, mouse drag of a bed on the Garden Map, logging moisture on the dashboard). Unit tests fake interact.js, and a real-pointer bug did ship once (a click after a mouse drag deselected the shape; now fixed and pinned by unit tests and the map-drag e2e spec). Other real-pointer flows are not covered end to end: resize handles, dragging a plant inside a bed card, and touch input.
 - Production serving on the Pi (a reverse proxy vs FastAPI serving the built frontend) is not decided or tested. The frontend calls `/api/*`, and opening `dist/` via `file://` doesn't work.
 - Recommendations are computed on each request, so they can't be marked done or snoozed. A real to-do feature would need backend persistence.
 - Rainfall is logged by hand only. Observed rainfall isn't pulled from the weather service (the forecast's rain amount and chance are used only to predict rain); fetching observed rainfall automatically, with the manual form as an override, isn't implemented.
