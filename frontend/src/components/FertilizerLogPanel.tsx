@@ -158,7 +158,7 @@ export default function FertilizerLogPanel({ bedId, placement, plant }: Props) {
               {showForm && (
                 <form className="fert-form" onSubmit={handleSubmit} noValidate>
                   <div className="fert-form-row">
-                    <label className="field">
+                    <label className="field fert-field-date">
                       <span>Date applied</span>
                       <input
                         type="date"
@@ -221,7 +221,7 @@ export default function FertilizerLogPanel({ bedId, placement, plant }: Props) {
                     </label>
                   </div>
                   {formError && (
-                    <p className="msg msg-error" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+                    <p className="msg msg-error msg-compact">
                       {formError}
                     </p>
                   )}
@@ -238,7 +238,7 @@ export default function FertilizerLogPanel({ bedId, placement, plant }: Props) {
             </>
           )}
 
-          {loadError && <p className="msg msg-error" style={{ fontSize: '.85rem' }}>{loadError}</p>}
+          {loadError && <p className="msg msg-error msg-compact">{loadError}</p>}
 
           {logs === null && !loadError && (
             <p className="hint">Loading…</p>

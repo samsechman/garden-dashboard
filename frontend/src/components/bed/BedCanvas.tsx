@@ -25,9 +25,10 @@ interface Props {
   onPlacementSelect: (id: number) => void
 }
 
+// Fills and label color are tokens (see tokens.css) chosen for the dark canvas.
 const PALETTE = [
-  '#4CAF50', '#2196F3', '#FF9800', '#9C27B0',
-  '#F44336', '#009688', '#795548', '#607D8B',
+  'var(--plant-1)', 'var(--plant-2)', 'var(--plant-3)', 'var(--plant-4)',
+  'var(--plant-5)', 'var(--plant-6)', 'var(--plant-7)', 'var(--plant-8)',
 ]
 
 function colorFor(id: number): string {
@@ -68,8 +69,8 @@ export default function BedCanvas({
         y={0}
         width={svgWidth}
         height={svgHeight}
-        fill="var(--gray-50)"
-        stroke="var(--gray-600)"
+        fill="var(--canvas-bg)"
+        stroke="var(--canvas-border)"
         strokeWidth={2}
       />
       {placements.map(p => {
@@ -127,7 +128,7 @@ export default function BedCanvas({
                 r={(w + h) / 4}
                 fill={color}
                 fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
-                stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
+                stroke={invalidDrop ? 'var(--drop-bad)' : isSelected ? 'var(--canvas-select)' : 'none'}
                 strokeWidth={2}
               />
             ) : (
@@ -138,7 +139,7 @@ export default function BedCanvas({
                 height={h}
                 fill={color}
                 fillOpacity={invalidDrop ? 0.5 : isSelected ? 1 : 0.75}
-                stroke={invalidDrop ? '#d32f2f' : isSelected ? 'var(--gray-800)' : 'none'}
+                stroke={invalidDrop ? 'var(--drop-bad)' : isSelected ? 'var(--canvas-select)' : 'none'}
                 strokeWidth={2}
               />
             )}
@@ -148,7 +149,7 @@ export default function BedCanvas({
               textAnchor="middle"
               dominantBaseline="middle"
               fontSize={10}
-              fill="#fff"
+              fill="var(--plant-label)"
               pointerEvents="none"
             >
               {p.plant_name}
@@ -169,8 +170,8 @@ export default function BedCanvas({
               y={hy - HANDLE_SIZE / 2}
               width={HANDLE_SIZE}
               height={HANDLE_SIZE}
-              fill="#fff"
-              stroke="var(--gray-800)"
+              fill="var(--handle-fill)"
+              stroke="var(--handle-stroke)"
               strokeWidth={1.5}
               style={{ cursor: HANDLE_CURSORS[corner], touchAction: 'none' }}
               onClick={e => e.stopPropagation()}

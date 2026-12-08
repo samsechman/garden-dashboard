@@ -82,7 +82,7 @@ describe('GardenPage', () => {
     renderPage()
 
     expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR)
-    expect(screen.getByRole('heading', { name: 'Garden Layout' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Garden' })).toBeInTheDocument()
 
     expect(screen.queryByRole('button', { name: '+ Add Bed' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add Bed' })).not.toBeInTheDocument()

@@ -39,7 +39,6 @@ export default function AddFlowPanel({
           <button
             className="btn-ghost"
             onClick={onCancel}
-            style={{ color: 'var(--gray-600)' }}
           >
             Cancel
           </button>

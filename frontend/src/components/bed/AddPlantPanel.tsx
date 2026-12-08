@@ -114,13 +114,12 @@ export default function AddPlantPanel({
           className="btn-ghost"
           onClick={onCancel}
           disabled={busy}
-          style={{ color: 'var(--gray-600)' }}
         >
           Cancel
         </button>
       </div>
       {addError && (
-        <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+        <p className="msg msg-error msg-compact">
           {addError}
         </p>
       )}

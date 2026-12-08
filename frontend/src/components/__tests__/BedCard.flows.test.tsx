@@ -540,7 +540,7 @@ describe('BedCard drag-to-move: gating, threshold, click swallow, listeners (fak
       mint.move({ dx: -80, dy: 0 })
     })
     expect(mintCircle()).toHaveAttribute('cx', '132')
-    expect(document.querySelector('[stroke="#d32f2f"]')).toBeNull()
+    expect(document.querySelector('[stroke="var(--drop-bad)"]')).toBeNull()
     act(() => {
       mint.end!()
     })
@@ -673,14 +673,14 @@ describe('BedCard drag-to-move: gating, threshold, click swallow, listeners (fak
       drag.move({ dx: 80, dy: 0 })
     })
     expect(basilRect()).toHaveAttribute('x', '120') // 30 * 4, following the pointer
-    expect(basilRect()).toHaveAttribute('stroke', '#d32f2f')
+    expect(basilRect()).toHaveAttribute('stroke', 'var(--drop-bad)')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     act(() => {
       drag.end!()
     })
     expect(basilRect()).toHaveAttribute('x', '40') // back at 10 * 4
-    expect(basilRect()).not.toHaveAttribute('stroke', '#d32f2f')
+    expect(basilRect()).not.toHaveAttribute('stroke', 'var(--drop-bad)')
     expect(screen.getByRole('alert')).toHaveTextContent(
       "Can't drop there — it would overlap another plant or leave the bed.",
     )

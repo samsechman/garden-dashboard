@@ -45,7 +45,7 @@ export default function MoistureWidget({ bedId }: Props) {
       <div className="moisture-row">
         <span className="moisture-label">Moisture</span>
         {loadFailed ? (
-          <p className="msg msg-error" role="alert" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+          <p className="msg msg-error msg-compact" role="alert">
             Couldn't load moisture.
           </p>
         ) : latest === undefined ? (
@@ -89,7 +89,7 @@ export default function MoistureWidget({ bedId }: Props) {
             </span>
           </div>
           {error && (
-            <p className="msg msg-error" role="alert" style={{ fontSize: '.85rem', padding: '.4rem .75rem' }}>
+            <p className="msg msg-error msg-compact" role="alert">
               {error}
             </p>
           )}
@@ -98,7 +98,6 @@ export default function MoistureWidget({ bedId }: Props) {
             className="btn-primary"
             onClick={handleSubmit}
             disabled={busy}
-            style={{ alignSelf: 'flex-start' }}
           >
             {busy ? 'Saving…' : 'Save'}
           </button>

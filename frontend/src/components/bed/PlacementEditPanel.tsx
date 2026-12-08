@@ -106,7 +106,6 @@ export default function PlacementEditPanel({
           className="btn-ghost"
           onClick={onCancel}
           disabled={busy}
-          style={{ color: 'var(--gray-600)' }}
         >
           Cancel
         </button>
@@ -119,7 +118,7 @@ export default function PlacementEditPanel({
         </button>
       </div>
       {editError && (
-        <p className="msg msg-error" style={{ fontSize: '.85rem' }}>
+        <p className="msg msg-error msg-compact">
           {editError}
         </p>
       )}

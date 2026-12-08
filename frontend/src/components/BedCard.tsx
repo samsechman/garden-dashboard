@@ -388,7 +388,7 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
   }
 
   return (
-    <section className="card">
+    <section className="card bed-card">
       {/* ── Bed header ─────────────────────────────────────────────── */}
       <BedHeader
         editingName={editingName}
@@ -441,20 +441,6 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
       {/* ── Moisture widget ────────────────────────────────────────── */}
       <MoistureWidget bedId={bed.id} />
 
-      {/* ── Per-plant fertilizer panels ────────────────────────────── */}
-      {placements.length > 0 && (
-        <div className="placement-panels">
-          {placements.map(p => (
-            <FertilizerLogPanel
-              key={p.id}
-              bedId={bed.id}
-              placement={p}
-              plant={plants.find(pl => pl.id === p.plant_id)}
-            />
-          ))}
-        </div>
-      )}
-
       {/* ── Edit-placement panel ───────────────────────────────────── */}
       {selected && (
         <PlacementEditPanel
@@ -500,6 +486,20 @@ export default function BedCard({ bed, plants, onDelete, onRename }: Props) {
           onAdd={handleAdd}
           onCancel={resetAddForm}
         />
+      )}
+
+      {/* ── Per-plant fertilizer panels ────────────────────────────── */}
+      {placements.length > 0 && (
+        <div className="placement-panels">
+          {placements.map(p => (
+            <FertilizerLogPanel
+              key={p.id}
+              bedId={bed.id}
+              placement={p}
+              plant={plants.find(pl => pl.id === p.plant_id)}
+            />
+          ))}
+        </div>
       )}
 
       <p className="hint">

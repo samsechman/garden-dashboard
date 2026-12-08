@@ -121,7 +121,6 @@ export default function AddContainerForm({
           className="btn-ghost"
           onClick={onCancel}
           disabled={busy}
-          style={{ color: 'var(--gray-600)' }}
         >
           Cancel
         </button>

@@ -20,6 +20,27 @@
   --info-bg: #22313F;
   --track: #333C34;
 
+  /* Bed canvas (SVG) */
+  --canvas-bg: #202822;
+  --canvas-border: var(--border);
+  --canvas-select: var(--text);
+  --handle-fill: var(--accent);
+  --handle-stroke: var(--bg);
+  --drop-bad: var(--danger-fg);
+
+  /* Plant fills on the bed canvas: 8 hues, no red (red means a bad drop).
+     Each is paired with --plant-label, which clears WCAG 4.5:1 on every fill
+     at full and at the resting 0.75 opacity over --canvas-bg. */
+  --plant-1: #8CC084; /* green */
+  --plant-2: #5FC2B0; /* teal */
+  --plant-3: #7FB2E5; /* sky */
+  --plant-4: #9AA5F0; /* indigo */
+  --plant-5: #C29BE6; /* violet */
+  --plant-6: #E79BD0; /* pink */
+  --plant-7: #E8B04B; /* amber */
+  --plant-8: #C2CF63; /* chartreuse */
+  --plant-label: var(--on-accent);
+
   /* Shape */
   --radius-card: 14px;
   --radius-pill: 999px;

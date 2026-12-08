@@ -104,6 +104,15 @@ export default function GardenPage() {
 
   return (
     <div className="garden-content">
+        <div className="garden-header">
+          <h1 className="garden-title">Garden</h1>
+          {!addingBed && !loadFailed && (
+            <button className="btn-primary" onClick={() => setAddingBed(true)}>
+              + Add Bed
+            </button>
+          )}
+        </div>
+
         {error && (
           <p className="msg msg-error" role="alert">
             {error}
@@ -111,15 +120,6 @@ export default function GardenPage() {
         )}
 
         {!loadFailed && <WeatherWidget />}
-
-        <div className="garden-header">
-          <h1>Garden Layout</h1>
-          {!addingBed && !loadFailed && (
-            <button className="btn-primary" onClick={() => setAddingBed(true)}>
-              + Add Bed
-            </button>
-          )}
-        </div>
 
         {!loadFailed && (
           <>
@@ -188,7 +188,6 @@ export default function GardenPage() {
                       setNewBedHeight('')
                     }}
                     disabled={creating}
-                    style={{ color: 'var(--gray-600)' }}
                   >
                     Cancel
                   </button>
