@@ -1,0 +1,43 @@
+/* Design tokens: "Night soil" (calm, dark, phone-first). The only place colors,
+   radii, spacing and type scale are defined. */
+:root {
+  color-scheme: dark;
+
+  /* Color */
+  --bg: #1C211D;
+  --surface: #262D27;
+  --border: #333C34;
+  --text: #E9EDE6;
+  --text-muted: #A8B3A5;
+  --accent: #A8CF9B;
+  --accent-soft: #2F3B2F;
+  --on-accent: #1C211D;
+  --warn-fg: #F0C987;
+  --warn-bg: #3A3224;
+  --danger-fg: #F4A8A0;
+  --danger-bg: #3B2624;
+  --track: #333C34;
+
+  /* Shape */
+  --radius-card: 14px;
+  --radius-pill: 999px;
+
+  /* Spacing (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Type */
+  --font-body: 'Manrope', system-ui, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 24px;
+  --text-xl: 36px;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+  --weight-bold: 800;
+}
