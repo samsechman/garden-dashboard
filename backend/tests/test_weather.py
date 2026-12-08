@@ -644,7 +644,7 @@ class TestOWMHeatAlert:
         assert result.heat_threshold_f == heat_threshold_f("6a")
 
 
-# ── N2: settings changes clear that user's cached weather ────────────────────
+# ── Settings changes clear that user's cached weather ────────────────────────
 # The cache is keyed by user id. The cached response is built from the
 # location, the zone (thresholds, risk flags) and the API key, so PATCH
 # /settings must drop it when any of those changes, and only for that user.

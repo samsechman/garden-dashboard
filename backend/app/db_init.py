@@ -9,8 +9,16 @@ Keeps the alembic_version row in step with the schema the app creates, so that
   database is at head. Recording head here is what makes a later
   `alembic upgrade head` start from the right place.
 * App tables and an alembic_version row: the schema belongs to migrations.
-  Nothing is created or changed here; if the row is not head, a warning says to
-  back up and run `alembic upgrade head`. No migration runs at startup.
+  Nothing is created or changed here, and no migration runs at startup. If the
+  row is not head, startup refuses to go on (DatabaseRevisionError, also logged):
+  - a revision in this code's chain, older than head: the database is behind;
+    back it up and run the alembic upgrade (README, "Updating");
+  - a revision not in this code's chain at all (for example the code was
+    rolled back after an upgrade): the database comes from newer or different
+    code, an upgrade cannot help; check out the matching code or restore a
+    backup.
+  Carrying on would fail later anyway, typically in plant seeding on a missing
+  column, with an error that does not say why.
 * App tables but no alembic_version row (a database created by
   `Base.metadata.create_all()` before this module existed): which revision it
   matches cannot be known from the row, so it is compared with the models. If
@@ -39,6 +47,10 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 _log = logging.getLogger("garden.db")
 
 
+class DatabaseRevisionError(RuntimeError):
+    """The database's alembic revision is not the one this code expects."""
+
+
 def head_revision() -> str:
     """The single head of the migration chain."""
     heads = ScriptDirectory(str(MIGRATIONS_DIR)).get_heads()
@@ -59,10 +71,33 @@ def schema_differences(connection: Connection) -> list:
     return compare_metadata(context, Base.metadata)
 
 
-def init_database(engine: Engine) -> str:
-    """Prepare the database at startup; returns what was done (for tests and logs).
+def _revision_error(current: tuple, head: str) -> DatabaseRevisionError:
+    known = {rev.revision for rev in ScriptDirectory(str(MIGRATIONS_DIR)).walk_revisions()}
+    revisions = ", ".join(current)
+    if all(rev in known for rev in current):
+        message = (
+            f"Database is at revision {revisions}, older than this code's revision "
+            f"{head}. Refusing to start. Back up the database, then run the alembic "
+            "upgrade to head, as described in the README section 'Updating'."
+        )
+    else:
+        message = (
+            f"Database is at revision {revisions}, which is not in this code's "
+            f"migration chain (head {head}): the database comes from newer or "
+            "different code, and `alembic upgrade head` will not work on it. "
+            "Refusing to start. Check out the version of the code that matches the "
+            "database, or restore a backup taken with this version."
+        )
+    return DatabaseRevisionError(message)
 
-    "created", "stamped", "current", "behind", "unversioned_mismatch".
+
+def init_database(engine: Engine) -> str:
+    """Prepare the database at startup.
+
+    Returns what was done: "created", "stamped", "current" or
+    "unversioned_mismatch". The lifespan ignores the return value; it is there
+    for tests. Raises DatabaseRevisionError, after logging it, when the
+    database has a version row other than head.
     """
     head = head_revision()
     with engine.begin() as connection:
@@ -79,12 +114,9 @@ def init_database(engine: Engine) -> str:
         if current:
             if tuple(current) == (head,):
                 return "current"
-            _log.warning(
-                "Database is at revision %s but this code expects %s. Back up the "
-                "database (python backup_db.py) and run `alembic upgrade head`.",
-                ", ".join(current), head,
-            )
-            return "behind"
+            error = _revision_error(tuple(current), head)
+            _log.error("%s", error)
+            raise error
 
         differences = schema_differences(connection)
         if not differences:

@@ -40,7 +40,8 @@ async def lifespan(app: FastAPI):
     check_production_https(settings)  # refuses to start without TLS in production
     _security_log.info("Garden Dashboard starting — ENV=%s", settings.ENV)
     # Creates and stamps a new database; never migrates an existing one
-    # (that is `alembic upgrade head`, run by hand after a backup).
+    # (that is `alembic upgrade head`, run by hand after a backup). Raises,
+    # so the app does not start, if the database is at another revision.
     init_database(engine)
     db = SessionLocal()
     try:

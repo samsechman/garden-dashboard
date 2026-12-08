@@ -1,5 +1,5 @@
-"""N1 regression: a failed OpenWeatherMap call must not log the API key or the
-user's location.
+"""Regression tests: a failed OpenWeatherMap call must not log the API key or
+the user's location.
 
 httpx's HTTPStatusError message carries the full request URL, and the OWM
 URLs hold the key (appid=…) and the location (q=…). get_weather_for_user used

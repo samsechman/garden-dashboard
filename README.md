@@ -159,10 +159,6 @@ garden-dashboard/
 ├── .github/
 │   ├── workflows/ci.yml             # CI: backend, frontend, e2e and audit jobs (see Section 10)
 │   └── dependabot.yml               # Weekly pip / npm / GitHub Actions updates, minor+patch grouped
-├── docs/
-│   ├── CODE_REVIEW_REPORT.md        # Code review: status of earlier findings + new findings (see header for commit)
-│   └── ENGINEERING_ANALYSIS.md      # Architecture, decisions, metrics, what changed (see header for commit)
-│
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                  # FastAPI app factory: middleware, routers, lifespan
@@ -410,7 +406,7 @@ garden-dashboard/
 Defines the FastAPI app with a lifespan context manager that:
 1. Calls `setup_logging()` (rotating file + console, with sensitive-field filter)
 2. Calls `check_production_https(settings)` — raises `RuntimeError` if production and cert files are missing
-3. Prepares the database via `init_database(engine)` (`app/db_init.py`): on a database with no app tables it creates the schema with `Base.metadata.create_all()` and records the head migration revision in `alembic_version`; it never migrates an existing database (see [Schema evolution](#schema-evolution-alembic-migrations))
+3. Prepares the database via `init_database(engine)` (`app/db_init.py`): on a database with no app tables it creates the schema with `Base.metadata.create_all()` and records the head migration revision in `alembic_version`; it never migrates an existing database, and it raises (so the app does not start) if an existing database records a revision other than head (see [Schema evolution](#schema-evolution-alembic-migrations))
 4. Seeds the plant catalog via `seed_plants(db)`
 
 Middleware execution order on an inbound request (outermost first). Registration order in `main.py` is the reverse, since the first-added middleware ends up innermost:
@@ -732,7 +728,8 @@ At startup, `init_database()` (`app/db_init.py`) looks at the database before an
 |----------|-------------------|
 | No app tables (new install, missing or empty file) | Creates the schema from the models and records the head revision in `alembic_version`. The models are the head schema: the migration chain applied to an older database produces the same tables, columns, indexes, constraints and server defaults (`compare_metadata` reports no difference; only the position of `plants.heat_sensitive` among the columns differs). |
 | App tables and an `alembic_version` row at head | Nothing. |
-| App tables and an older (or unknown) `alembic_version` row | Nothing is created or changed. A warning in the log says to back up and run `alembic upgrade head`. The app may then fail on the missing columns, as it did before. |
+| App tables and an older `alembic_version` row (a revision in this code's chain) | Nothing is created or changed, and the app refuses to start. The error, logged and raised, says to back up the database and run the alembic upgrade, and points to Section 12, *Updating*. (Before this, startup logged a warning, went on, and then failed in plant seeding on a missing column.) |
+| App tables and an `alembic_version` row that is not in this code's chain | Nothing is created or changed, and the app refuses to start. The database comes from newer or different code (for example, the code was rolled back after an upgrade), so `alembic upgrade head` cannot help: check out the code that matches the database, or restore a backup taken with this code. |
 | App tables but no `alembic_version` row | See [Databases without a migration version](#databases-without-a-migration-version). |
 
 No migration ever runs at startup: an existing database changes only when someone runs `alembic upgrade head` after a backup (Section 12, *Updating*). Before this, startup called `create_all()` on every start, which added new tables to a database at an older revision; the later `alembic upgrade head` then failed with "table rainfall_logs already exists".
@@ -1210,7 +1207,7 @@ npm run e2e                       # 3 tests; reports in playwright-report/, fail
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request against `main`, with a read-only token; a newer run on the same branch or PR cancels the one in progress. **At the time of writing it had not yet run on GitHub**: the repository had not been pushed, and the local branch is `master`, which the triggers do not match. Four jobs run on `ubuntu-latest`, each with a 15-minute timeout (e2e: 20):
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request against `main`, and can be started by hand (`workflow_dispatch`), with a read-only token. A weekly schedule (Mondays 07:23 UTC) runs only the audit job, so new advisories show up even without pushes; the other jobs skip scheduled runs. A newer run on the same branch or PR cancels the one in progress. **At the time of writing it had not yet run on GitHub**: the repository had not been pushed, and the local branch is `master`, which the triggers do not match. Four jobs run on `ubuntu-latest`, each with a 15-minute timeout (e2e: 20):
 
 - **backend**: Python from `.python-version` (3.11), `pip install -r backend/requirements-dev.txt`, then `pytest` in `backend/`.
 - **frontend**: Node from `.nvmrc` (24); in `frontend/`: `npm ci`, `npx eslint .`, `npm run build`, `npx vitest run`.
@@ -1256,7 +1253,7 @@ The repo root pins the versions CI uses: `.nvmrc` (Node 24; run `nvm use`) and `
 ### 1 — Clone and configure
 
 ```bash
-git clone <repo-url> garden-dashboard
+git clone https://github.com/samsechman/garden-dashboard.git garden-dashboard
 cd garden-dashboard/backend
 python3 -m venv .venv
 source .venv/bin/activate
@@ -1372,7 +1369,7 @@ sudo chmod 2775 /opt/garden-dashboard
 Because `pi` is now in the `garden` group and the directory is group-writable, the clone runs as `pi` — no `sudo` needed.
 
 ```bash
-git clone <repo-url> /opt/garden-dashboard
+git clone https://github.com/samsechman/garden-dashboard.git /opt/garden-dashboard
 cd /opt/garden-dashboard/backend
 python3 -m venv .venv
 source .venv/bin/activate
@@ -1498,7 +1495,7 @@ cd ../frontend && npm install && npm run build
 sudo systemctl start garden                          # 4. restart
 ```
 
-The app never migrates the database by itself. If it starts on a database that is behind, it logs "Database is at revision … but this code expects …" and may fail; run step 3. `sudo -u garden .venv/bin/alembic current` shows the revision (`… (head)` when up to date). If `alembic upgrade head` fails, restore the backup from step 1 (below) and check out the previous code.
+The app never migrates the database by itself. If it starts on a database that is behind, it refuses to start and logs "Database is at revision …, older than this code's revision … Refusing to start."; run steps 1 and 3. If the error says the revision "is not in this code's migration chain", the database was upgraded by newer or different code: `alembic upgrade head` will not help; check out the matching code or restore a backup. `sudo -u garden .venv/bin/alembic current` shows the revision (`… (head)` when up to date). If `alembic upgrade head` fails, restore the backup from step 1 (below) and check out the previous code.
 
 The first update of an install created before migrations were stamped is the exception: its database has no `alembic_version` row, so step 3 fails. Restart the service first, without step 3: startup records head if the database matches the current models, or logs an error if it does not (see Section 6, *Databases without a migration version*). The service must already be running the new code when you do this.
 
@@ -1516,10 +1513,11 @@ The first update of an install created before migrations were stamped is the exc
 
 Run when `FIELD_ENCRYPTION_KEY` may have been exposed, `.env` was accidentally committed, or as periodic security hygiene (e.g. every 90 days):
 
+Run as `garden`, like the update steps: the script reads and rewrites `.env`, which is readable only by `garden`.
+
 ```bash
-cd backend
-source .venv/bin/activate
-python rotate_keys.py
+cd /opt/garden-dashboard/backend
+sudo -u garden .venv/bin/python rotate_keys.py
 ```
 
 The script is safe to re-run if interrupted — the three-phase design guarantees the database is always decryptable:
@@ -1592,10 +1590,11 @@ journalctl -u garden-backup                         # per-run logs
 
 #### Manual backup
 
+Run as `garden`, like the update steps: `.env` is readable only by `garden`, and the service owns `garden.db`.
+
 ```bash
-cd backend
-source .venv/bin/activate
-python backup_db.py
+cd /opt/garden-dashboard/backend
+sudo -u garden .venv/bin/python backup_db.py
 ```
 
 #### Restore procedure

@@ -49,3 +49,7 @@ frontend/.vite/
 
 #Claude
 .claude/settings.local.json
+
+# Local review notes, kept out of the repository
+docs/CODE_REVIEW_REPORT.md
+docs/ENGINEERING_ANALYSIS.md

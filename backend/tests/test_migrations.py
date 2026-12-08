@@ -1,4 +1,4 @@
-"""Migrations and database initialisation (finding N4).
+"""Migrations and database initialisation at startup.
 
 Every database here is a file in pytest's tmp_path. conftest's settings are
 left alone: the app's lifespan is pointed at a temporary engine through
@@ -23,11 +23,11 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 import app.main as app_main
 from app.database import Base
+from app.db_init import DatabaseRevisionError
 from app.logging_config import _SensitiveDataFilter
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -115,6 +115,23 @@ def start_app(monkeypatch, restore_root_logging):
     yield _start
     for engine in engines:
         engine.dispose()
+
+
+@pytest.fixture
+def db_log():
+    """Records logged to garden.db. caplog's handler sits on the root logger,
+    which setup_logging() in the lifespan replaces, so it is not used here."""
+    records = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record):
+            records.append((record.levelname, record.getMessage()))
+
+    handler = _Collect(level=logging.DEBUG)
+    logger = logging.getLogger("garden.db")
+    logger.addHandler(handler)
+    yield records
+    logger.removeHandler(handler)
 
 
 # The schema at revision 783b7eac7150, written out by hand (it is what that
@@ -299,23 +316,56 @@ class TestFreshDatabase:
         assert _current(db) == ()
         assert _schema(db) == before
 
-    def test_older_versioned_database_is_not_changed_at_startup(self, tmp_path, start_app):
+    def test_older_versioned_database_refuses_to_start_unchanged(self, tmp_path, start_app, db_log):
         # Before the fix, create_all() at startup added the new rainfall_logs
         # table to a database at an older revision, and the later
         # `alembic upgrade head` then failed with "table rainfall_logs already exists".
+        # Later, startup only logged a warning and went on, then failed in
+        # seed_plants on the missing heat_sensitive column. Now it refuses to
+        # start with one error that says what to do.
         db = _previous_revision_db(tmp_path / "garden.db")
         before = _schema(db)
-        # Startup logs a warning naming `alembic upgrade head`, then seed_plants
-        # fails on the missing heat_sensitive column (it did before the fix too).
-        # The README's update steps run the upgrade before the restart.
-        with pytest.raises(OperationalError, match="heat_sensitive"):
+        with pytest.raises(DatabaseRevisionError) as excinfo:
             start_app(db)
+        message = str(excinfo.value)
+        assert f"revision {PREVIOUS}, older than this code's revision {HEAD}" in message
+        assert "Refusing to start" in message
+        assert "Back up the database" in message
+        assert "README section 'Updating'" in message
+        assert "alembic upgrade head" not in message  # the commands live in the README
+        assert db_log == [("ERROR", message)]
         assert _schema(db) == before
         assert "rainfall_logs" not in _tables(db)
         assert _current(db) == (PREVIOUS,)
         result = _alembic(db, "upgrade", "head")
         assert result.returncode == 0, result.stderr
         assert _current(db) == (HEAD,)
+        start_app(db)  # after the upgrade it starts
+        assert _current(db) == (HEAD,)
+
+    def test_database_from_other_code_refuses_to_start_unchanged(self, tmp_path, start_app, db_log):
+        # A revision this code's chain does not contain, e.g. the code was
+        # rolled back after `alembic upgrade head` ran with newer code.
+        unknown = "0123456789ab"
+        assert unknown not in {rev.revision for rev in SCRIPT.walk_revisions()}
+        db = tmp_path / "garden.db"
+        db.touch()
+        start_app(db)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE alembic_version SET version_num = ?", (unknown,))
+        before = _schema(db)
+        with pytest.raises(DatabaseRevisionError) as excinfo:
+            start_app(db)
+        message = str(excinfo.value)
+        assert f"revision {unknown}, which is not in this code's migration chain" in message
+        assert "newer or different code" in message
+        assert "`alembic upgrade head` will not work" in message
+        assert "Check out the version of the code that matches the database" in message
+        assert "restore a backup" in message
+        assert "Refusing to start" in message
+        assert db_log == [("ERROR", message)]
+        assert _schema(db) == before
+        assert _current(db) == (unknown,)
 
 
 # ── (b) the two latest migrations on a database at the previous revision ─────
