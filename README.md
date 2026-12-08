@@ -168,6 +168,7 @@ garden-dashboard/
 │   │   ├── main.py                  # FastAPI app factory: middleware, routers, lifespan
 │   │   ├── config.py                # pydantic-settings Settings class; validates keys at import
 │   │   ├── database.py              # SQLAlchemy engine, FK pragma, SessionLocal, get_db()
+│   │   ├── db_init.py               # Startup: create + stamp a new DB at head; never migrates an existing one
 │   │   ├── startup.py               # Pre-flight TLS file existence check (production guard)
 │   │   ├── signing.py               # HMAC-SHA256 RequestSigner (sign + verify + nonce store)
 │   │   ├── logging_config.py        # Rotating file + console handlers; _SensitiveDataFilter
@@ -265,6 +266,7 @@ garden-dashboard/
 │   │   ├── test_deployment.py       # Settings validation, startup check, systemd file assertions
 │   │   ├── test_rotate_keys.py      # Key rotation: no-op, single, multi, MultiFernet, errors
 │   │   ├── test_backup.py           # backup_db.py: archive contents, integrity, pruning, permissions
+│   │   ├── test_migrations.py       # Fresh DB stamped at head; upgrade from the previous revision; one head
 │   │   ├── test_garden.py           # Bed/placement CRUD, auth, cross-user isolation
 │   │   ├── test_plants.py           # Plant catalog listing and zone filtering
 │   │   ├── test_moisture.py         # Moisture submit, list, latest; input validation
@@ -408,7 +410,7 @@ garden-dashboard/
 Defines the FastAPI app with a lifespan context manager that:
 1. Calls `setup_logging()` (rotating file + console, with sensitive-field filter)
 2. Calls `check_production_https(settings)` — raises `RuntimeError` if production and cert files are missing
-3. Creates all SQLAlchemy tables via `Base.metadata.create_all(bind=engine)`
+3. Prepares the database via `init_database(engine)` (`app/db_init.py`): on a database with no app tables it creates the schema with `Base.metadata.create_all()` and records the head migration revision in `alembic_version`; it never migrates an existing database (see [Schema evolution](#schema-evolution-alembic-migrations))
 4. Seeds the plant catalog via `seed_plants(db)`
 
 Middleware execution order on an inbound request (outermost first). Registration order in `main.py` is the reverse, since the first-added middleware ends up innermost:
@@ -720,7 +722,33 @@ Note: `MoistureReading` is scoped to a `Bed`, not a `PlantPlacement`. A single m
 
 The table is in `down_revision` chain order (`19aacb750444` → … → `431e375d40c7`), which is the order `alembic upgrade head` applies them.
 
-The initial schema (before migrations) was created via `Base.metadata.create_all()` in the app lifespan. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
+The first revision, `19aacb750444`, is not a full initial schema: it alters tables that `Base.metadata.create_all()` had already created. So `alembic upgrade head` cannot build a database from nothing (on an empty file it stops with `NoSuchTableError: moisture_readings`), and a new database is created by the app instead. Alembic's `render_as_batch=True` is required because SQLite does not support `ALTER TABLE ADD COLUMN` with constraints in-place; batch mode drops and recreates the table.
+
+#### How the database is created and upgraded
+
+At startup, `init_database()` (`app/db_init.py`) looks at the database before anything else touches it:
+
+| Database | What startup does |
+|----------|-------------------|
+| No app tables (new install, missing or empty file) | Creates the schema from the models and records the head revision in `alembic_version`. The models are the head schema: the migration chain applied to an older database produces the same tables, columns, indexes, constraints and server defaults (`compare_metadata` reports no difference; only the position of `plants.heat_sensitive` among the columns differs). |
+| App tables and an `alembic_version` row at head | Nothing. |
+| App tables and an older (or unknown) `alembic_version` row | Nothing is created or changed. A warning in the log says to back up and run `alembic upgrade head`. The app may then fail on the missing columns, as it did before. |
+| App tables but no `alembic_version` row | See [Databases without a migration version](#databases-without-a-migration-version). |
+
+No migration ever runs at startup: an existing database changes only when someone runs `alembic upgrade head` after a backup (Section 12, *Updating*). Before this, startup called `create_all()` on every start, which added new tables to a database at an older revision; the later `alembic upgrade head` then failed with "table rainfall_logs already exists".
+
+Startup writes the version row through alembic's `MigrationContext` and does not use alembic's command API: that would run `migrations/env.py`, whose `logging.config.fileConfig()` call disables the app's loggers and removes the handlers that carry the sensitive-data filter. Run `alembic` commands from the shell, not from the app.
+
+#### Databases without a migration version
+
+A database created by the app before this change (any README fresh install) has the app tables but no `alembic_version` row, so `alembic upgrade head` fails on it. Its revision cannot be read from the database: it is whatever the models were when the tables were first created, plus any tables a later `create_all()` added. At startup:
+
+- **It matches the current models exactly** (`compare_metadata` finds no difference): it is at head, so startup records head. This is the usual case for an install created from the current code.
+- **Anything differs:** startup leaves it unchanged and logs an error. Do not stamp it with a guessed revision. Take a backup (`python backup_db.py`), then compare it with each revision's schema, or create a new database with the current code and copy the rows across. Startup does not try either.
+
+#### Downgrades
+
+Downgrading is not part of normal operation; restore a backup instead. Migration `783b7eac7150` in particular is one-way in practice: its downgrade maps beds and placements back to the old grid columns with every position set to (0, 0), and it fails when a bed has more than one placement (the old schema allowed only one placement per grid cell). Take a backup before any downgrade that crosses it.
 
 ---
 
@@ -1077,7 +1105,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 
 **Framework**: `pytest` 9.1.0 with `pytest-asyncio` 1.4.0 (`asyncio_mode = auto`).
 
-**Total collected**: **773 tests** across 27 test files.
+**Total collected**: **790 tests** across 28 test files.
 
 **Test database**: Each test file creates its own `create_engine("sqlite:///:memory:", poolclass=StaticPool)` and overrides `get_db` via `app.dependency_overrides`. Tables are created before each test and dropped after via an `autouse` fixture. This gives full isolation without touching the real `garden.db`.
 
@@ -1092,6 +1120,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 | `test_signing.py` | `sign()` header structure, `verify()` accept/reject (expired past/future, wrong key, bad timestamp, tampered sig, wrong endpoint, wrong method, different secrets, replay, nonce not consumed on bad sig), anomaly logging, FastAPI dependency integration |
 | `test_deployment.py` | Settings validator (production requires both SSL paths), `check_production_https` (missing cert/key/both, files exist, dev/test no-op, error message content), systemd service file assertions (13 assertions on directives), production endpoint policy (docs/redoc/crash absent) |
 | `test_rotate_keys.py` | No-op rotation, single key plaintext preservation, old key cannot decrypt new ciphertext, no .tmp file left behind, multiple users, MultiFernet chain, repeated rotation, DB failure rollback (transition state in .env), missing .env/key error exits |
+| `test_migrations.py` | On temporary database files: app startup on an empty or missing file ends at head, `alembic upgrade head` is then a no-op, and the schema matches the models; a `create_all()`-only database is stamped only if it matches the models exactly; a database at an older revision is not changed at startup; the two latest migrations upgrade a hand-written database at `783b7eac7150` with sample rows (rows kept, `heat_sensitive` backfilled, `PRAGMA foreign_key_check` clean, no drift); the chain has one base and one head; startup never calls `logging.config.fileConfig` and the app's loggers and sensitive-data filter survive |
 | `test_backup.py` | `backup_db.py`: archive contents (db + .env), `VACUUM INTO` integrity failure handling, retention pruning to 14, `700`/`600` permissions on dir and archives |
 | `test_rate_limiting.py` | `10/minute` login limit, `5/hour` register limit, `120/minute` global default, CORS headers present on the 429 response |
 | `test_garden.py` | Bed CRUD, auth on all routes, cross-user isolation (can't read/modify other user's beds), placement CRUD, position conflict (409), cascade delete |
@@ -1121,7 +1150,7 @@ This means logout is effectively "logout everywhere" — all tokens previously i
 cd backend
 source .venv/bin/activate
 pip install -r requirements-dev.txt  # pytest + pytest-asyncio (once per venv)
-pytest                    # run all 773 tests
+pytest                    # run all 790 tests
 pytest -v                 # verbose output
 pytest tests/test_auth.py # single file
 pytest -k "lockout"       # by keyword
@@ -1229,10 +1258,13 @@ The repo root pins the versions CI uses: `.nvmrc` (Node 24; run `nvm use`) and `
 ```bash
 git clone <repo-url> garden-dashboard
 cd garden-dashboard/backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
-Generate secrets and fill in all `REPLACE_WITH_*` placeholders in `.env`:
+The virtualenv comes first because the Fernet key command below needs the `cryptography` package, which a system Python usually does not have. With the virtualenv active, generate secrets and fill in all `REPLACE_WITH_*` placeholders in `.env`:
 
 ```bash
 # SECRET_KEY
@@ -1249,19 +1281,19 @@ Leave `SSL_CERTFILE` and `SSL_KEYFILE` empty and `ENV=development` for local use
 
 ### 2 — Backend
 
+Still in `backend/` with the virtualenv active:
+
 ```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-The lifespan creates all DB tables and seeds the plant catalog on first start. The SQLite file is `backend/garden.db`.
+On first start the lifespan creates the database at the current migration revision and seeds the plant catalog. The SQLite file is `backend/garden.db`. After pulling changes that add a migration, stop the server, run `alembic upgrade head` from `backend/` (it reads `DATABASE_URL` from `.env`), and start it again.
 
 `requirements-dev.txt` includes `requirements.txt` and adds the test tools (pytest, pytest-asyncio) and pip-audit. Developers and CI install `requirements-dev.txt`; it is not installed on the Pi (Section 12 installs only from `requirements.txt`).
 
 ### 3 — Frontend
+
+In a second terminal, from `garden-dashboard/`:
 
 ```bash
 cd frontend
@@ -1273,16 +1305,18 @@ npm run dev     # Vite dev server on http://localhost:5173
 
 ### 4 — Running the test suite
 
+From `garden-dashboard/`:
+
 ```bash
 cd backend
 source .venv/bin/activate
-pip install -r requirements-dev.txt   # test tools are not in requirements.txt
-pytest          # all 735 tests; no .env required
+pip install -r requirements-dev.txt   # test tools are not in requirements.txt (already installed by step 1)
+pytest          # all 790 tests; no .env required
 ```
 
 ```bash
-cd frontend
-npm test            # all 304 tests once
+cd ../frontend
+npm test            # all 308 tests once
 npm run test:watch  # re-run on change
 npm run lint        # ESLint (0 errors)
 ```
@@ -1436,6 +1470,8 @@ sudo systemctl start garden
 sudo systemctl status garden
 ```
 
+On its first start the service creates `garden.db` (owned by `garden`) at the current migration revision and seeds the plant catalog; `sudo -u garden .venv/bin/alembic current` in `backend/` then shows `… (head)`. Later schema changes are applied only by the update steps (step 9).
+
 The service unit (`backend/deploy/garden.service`) runs uvicorn as the `garden` user with `CAP_NET_BIND_SERVICE` (to bind port 443 without root), `PrivateTmp=true`, and `NoNewPrivileges=true`. Logs go to the systemd journal (`journalctl -u garden -f`) and to the rotating file at `LOG_FILE`.
 
 ### 8 — Verify
@@ -1449,15 +1485,22 @@ curl -k https://192.168.1.42/health
 
 ### 9 — Updating
 
-`git pull` and `npm run build` run as `pi` (group write access covers both). Restarting the service always needs `sudo` — that hasn't changed.
+`git pull`, `pip install` and `npm run build` run as `pi` (group write access covers them). The backup and the migration run as `garden`, because `.env` is readable only by `garden` and the service created `garden.db`. Restarting the service always needs `sudo`.
 
 ```bash
-cd /opt/garden-dashboard
-git pull
-cd backend && source .venv/bin/activate && pip install -r requirements.txt
+cd /opt/garden-dashboard/backend
+sudo -u garden .venv/bin/python backup_db.py         # 1. back up the database and .env
+cd /opt/garden-dashboard && git pull                 # 2. get the new code
+cd backend && .venv/bin/pip install -r requirements.txt
+sudo systemctl stop garden
+sudo -u garden .venv/bin/alembic upgrade head        # 3. apply new migrations (no-op if none)
 cd ../frontend && npm install && npm run build
-sudo systemctl restart garden
+sudo systemctl start garden                          # 4. restart
 ```
+
+The app never migrates the database by itself. If it starts on a database that is behind, it logs "Database is at revision … but this code expects …" and may fail; run step 3. `sudo -u garden .venv/bin/alembic current` shows the revision (`… (head)` when up to date). If `alembic upgrade head` fails, restore the backup from step 1 (below) and check out the previous code.
+
+The first update of an install created before migrations were stamped is the exception: its database has no `alembic_version` row, so step 3 fails. Restart the service first, without step 3: startup records head if the database matches the current models, or logs an error if it does not (see Section 6, *Databases without a migration version*). The service must already be running the new code when you do this.
 
 ### Service management
 
@@ -1576,12 +1619,18 @@ python backup_db.py
    chmod 600 /opt/garden-dashboard/backend/.env
    ```
 
-4. **Restart the service:**
+4. **Bring the schema up to date** (a backup taken before an update is at an older revision; a no-op otherwise):
+   ```bash
+   cd /opt/garden-dashboard/backend
+   sudo -u garden .venv/bin/alembic upgrade head
+   ```
+
+5. **Restart the service:**
    ```bash
    sudo systemctl start garden
    ```
 
-5. **Verify:**
+6. **Verify:**
    ```bash
    curl https://<pi-address>/health   # should return {"status":"ok"}
    ```
@@ -1653,7 +1702,7 @@ python backup_db.py
 - **First CI run** — push the repository and get `.github/workflows/ci.yml` (backend, frontend, e2e and audit jobs) passing on GitHub, which also exercises Python 3.11; the workflow and Dependabot config exist but had not yet run at the time of writing
 - Sensor hardware integration (BLE polling loop, background task)
 - Push notifications for high-priority recommendations (e.g. frost alert)
-- Alembic migrations for any future schema additions (rather than `create_all` for new tables)
+- A full initial migration, so that `alembic upgrade head` can also build a database from nothing (today the app creates a new database and stamps it)
 - Multi-user household support with shared beds (currently each user's beds are fully isolated)
 
 ---

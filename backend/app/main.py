@@ -10,7 +10,8 @@ from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 
 from .config import settings
-from .database import Base, SessionLocal, engine
+from .database import SessionLocal, engine
+from .db_init import init_database
 from . import models as _models  # noqa: F401 — registers all tables with Base
 from .logging_config import get_security_logger, setup_logging
 from .rate_limiting import limiter
@@ -38,7 +39,9 @@ async def lifespan(app: FastAPI):
     setup_logging()
     check_production_https(settings)  # refuses to start without TLS in production
     _security_log.info("Garden Dashboard starting — ENV=%s", settings.ENV)
-    Base.metadata.create_all(bind=engine)
+    # Creates and stamps a new database; never migrates an existing one
+    # (that is `alembic upgrade head`, run by hand after a backup).
+    init_database(engine)
     db = SessionLocal()
     try:
         seed_plants(db)
