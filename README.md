@@ -126,6 +126,7 @@ graph TD
 | **@vitejs/plugin-react** | 6.0.1 | Babel-based React fast refresh |
 | **react-router-dom** | 7.18.7 | Client-side routing (`HashRouter`, `Routes`, `useNavigate`) |
 | **interactjs** | 1.10.27 | Drag/resize gestures on the SVG canvases (`BedCard.tsx`, `GardenMapPage.tsx`), through the shared `useMoveGesture` (drag-to-move) and `useResizeGesture` (corner resize) hooks |
+| **@fontsource/manrope** | 5.3.2 | Self-hosted Manrope (latin 400/600/800), imported in `main.tsx` and bundled by Vite; the app makes no external font requests |
 | **vitest** | 4.1.9 | Test runner; config lives under the `test` key in `vite.config.ts` |
 | **jsdom** | 29.1.1 | DOM environment for Vitest (`environment: 'jsdom'`) |
 | **@testing-library/react** | 16.3.2 | Component rendering and queries in tests |
@@ -286,10 +287,12 @@ garden-dashboard/
 └── frontend/
     ├── src/
     │   ├── main.tsx                 # React StrictMode root mount, wrapped in HashRouter
-    │   ├── App.tsx                  # Root component: auth gate (getMe, login/register) + <Routes> for the four pages
+    │   ├── App.tsx                  # Root component: auth gate (getMe, login/register) + <Routes>: the four pages nested under the AppShell layout route
     │   ├── App.test.tsx             # Routing + auth gating under MemoryRouter; pages stubbed, api/auth mocked
-    │   ├── App.css                  # All application styles (single stylesheet)
+    │   ├── App.css                  # All application styles (single stylesheet; colors/sizes come from tokens)
     │   ├── index.css                # CSS reset / base element styles
+    │   ├── styles/
+    │   │   └── tokens.css           # Design tokens ("Night soil"): the only place colors, radii, spacing, type scale are defined
     │   ├── api/
     │   │   ├── client.ts            # apiFetch(): credentials:'include' + X-CSRF-Token header
     │   │   ├── auth.ts              # login(), register(), logout(), getMe()
@@ -320,9 +323,11 @@ garden-dashboard/
     │   │   ├── useResizeGesture.ts  # Four-corner drag-to-resize (interact.js), shared by both canvases
     │   │   └── useResizeGesture.test.tsx  # Fake interact.js: attach/unset per activeKey, delta math, isAllowed blocking
     │   ├── components/
-    │   │   ├── LoginPage.tsx        # Username/password form
-    │   │   ├── RegisterPage.tsx     # Registration form
-    │   │   ├── DashboardPage.tsx    # Main view: weather, recommendations, bed summaries + logging
+    │   │   ├── AppShell.tsx         # Layout route: shared header (title, Sign out) + the single <nav> (bottom tab bar on phones, top nav on wide screens) + <main>/<Outlet>
+    │   │   ├── LeafIcon.tsx         # The app's leaf mark: 20px inline SVG, aria-hidden (same path as the Garden tab icon)
+    │   │   ├── LoginPage.tsx        # Username/password form (restyled)
+    │   │   ├── RegisterPage.tsx     # Registration form (restyled)
+    │   │   ├── DashboardPage.tsx    # "Today" screen: to-do list built from recommendations, weather, rainfall, soil moisture
     │   │   ├── GardenPage.tsx       # Bed list + per-bed placement editor
     │   │   ├── GardenMapPage.tsx    # Whole-garden map: state, effects and handlers for placing/dragging/resizing beds + containers
     │   │   ├── map/                 # GardenMapPage's presentational pieces (props in, JSX out; no state or effects)
@@ -341,18 +346,19 @@ garden-dashboard/
     │   │   │   ├── PlacementEditPanel.tsx # "Edit {plant}" panel
     │   │   │   ├── AddPlantPanel.tsx      # "Add plant" panel
     │   │   │   └── __tests__/             # PlacementEditPanel, AddPlantPanel
-    │   │   ├── SettingsPage.tsx     # Loads settings (useAsync); failure shows only the error, no form
+    │   │   ├── SettingsPage.tsx     # Loads settings (useAsync); failure shows only the error, no form (restyled)
     │   │   ├── SettingsForm.tsx     # Zone, location, OWM API key form, seeded from the loaded settings
     │   │   ├── WeatherWidget.tsx    # Current conditions, frost/heat alerts, 7-day forecast strip
     │   │   ├── MoistureWidget.tsx   # Latest moisture reading + inline log form for a bed
     │   │   ├── RainfallLogForm.tsx  # Per-bed rainfall logging form (inches + optional date/time)
     │   │   ├── FertilizerLogPanel.tsx  # Fertilizer log list + add form
     │   │   └── __tests__/
+    │   │       ├── AppShell.test.tsx      # One main nav with four links, current-link marking, navigation, Sign out, child route in <main>, absent on login
     │   │       ├── LoginPage.test.tsx     # Vitest + RTL; mocks api/auth login()
     │   │       ├── RegisterPage.test.tsx  # Vitest + RTL; mocks api/auth register()
     │   │       ├── RainfallLogForm.test.tsx  # Validation, submit/onLogged, pending state; mocks api/rainfall
     │   │       ├── MoistureWidget.test.tsx   # Fetch-on-mount pattern: loading → reading, log + errors, load race; mocks api/moisture
-    │   │       ├── DashboardPage.test.tsx    # Loading/failure gates, refetch after rainfall/moisture logs, refresh note, refresh race
+    │   │       ├── DashboardPage.test.tsx    # Loading/failure gates, refetch after rainfall/moisture logs, refresh note, refresh race, Today layout
     │   │       ├── SettingsPage.test.tsx     # Load → form values, save payload/success/failure, no form after a failed load
     │   │       ├── GardenPage.test.tsx       # Bed cards from the load, add-bed failure, error-only render after a failed load
     │   │       ├── GardenMapPage.test.tsx    # Characterization: edit/save/delete/add/move/resize flows; fake interact.js
@@ -506,9 +512,11 @@ Writes to `.env` use `os.replace()` on a `.tmp` sibling for atomicity.
 
 `useResizeGesture` returns `handleRefs` for the four handle `<rect>`s and attaches interact.js listeners once per `activeKey` (`null` = nothing attached), to whichever handle nodes are mounted when its effect runs. Each move proposes a box from the gesture's start box plus the accumulated pointer delta; the box is passed to `onResize` only if `isAllowed` accepts it, so a blocked resize simply stops following the pointer. Callers set `activeKey` to `null` whenever the handles are not rendered (no selection, or an invalid edit box), so the listeners move to the new `<rect>`s when the handles remount. `useMoveGesture` attaches listeners once per distinct key list to the nodes registered through its `registerNode(key, el)` ref callback; `onMove` gets each proposed position and `onEnd` the outcome (position, pixels moved, start). Both hooks read their callbacks through `useEffectEvent`, so they always see the latest render's values and re-renders never re-attach listeners mid-gesture.
 
-**`src/components/`** holds the pages (`DashboardPage`, `GardenPage`, `GardenMapPage`, `SettingsPage`, `LoginPage`, `RegisterPage`) and the widgets and forms they use. `bed/` and `map/` hold the presentational pieces of the two canvases (see below). `SettingsPage` only loads and gates; the form lives in `SettingsForm`, which seeds its field state from the loaded settings with `useState` initializers and mounts only once they exist.
+**`src/components/`** holds the pages (`DashboardPage`, `GardenPage`, `GardenMapPage`, `SettingsPage`, `LoginPage`, `RegisterPage`) and the widgets and forms they use. `AppShell` is the layout route the four signed-in pages render inside: it owns the shared header (title with `LeafIcon`, Sign out) and the app's single `<nav aria-label="Main">` (Today, Garden, Map, Settings), which CSS shows as a bottom tab bar on phones and a top nav on wide screens; the page renders in its `<main>` through `<Outlet>`. The login and register screens render outside it. `DashboardPage` is the "Today" screen: a to-do list built from the recommendations (most urgent first), then weather, rainfall logging and soil moisture per bed. `SettingsPage`, `LoginPage` and `RegisterPage` were restyled to match. `bed/` and `map/` hold the presentational pieces of the two canvases (see below). `SettingsPage` only loads and gates; the form lives in `SettingsForm`, which seeds its field state from the loaded settings with `useState` initializers and mounts only once they exist.
 
 **Data-loading rule.** Pages load through `useAsync`. The loading screen is gated on `data === undefined && error === null`, never on `loading`, because `loading` is also true during a refetch and would blank data already on screen. `data === undefined && error !== null` is the initial-load failure, which shows only a fixed error message (no form, no add controls). A failed refetch keeps the data on screen; the dashboard adds a small note for it. `GardenPage`, `GardenMapPage` and `FertilizerLogPanel` are not on `useAsync` yet (see §13); the two garden pages instead keep a `loadFailed` flag, set only by the initial load's failure, and show just the error in that case.
+
+**Design.** The visual theme is "Night soil": calm, dark and phone-first. `src/styles/tokens.css` is the only place colors, radii, spacing and the type scale are defined (including the canvas, plant-fill and map-fill colors, chosen for WCAG 4.5:1 label contrast); `App.css`, `index.css` and the components use only those tokens. Text is set in self-hosted Manrope. Icons are inline SVG marked `aria-hidden`.
 
 **Testing caveat.** interact.js is replaced by a recording fake in every unit test (the gesture hooks, `BedCard`, `GardenMapPage`), so real pointer behavior (drag thresholds, event deltas, browser quirks) is covered only by manual checks.
 
@@ -526,6 +534,11 @@ The rules this codebase has been worked by:
 - **`useEffectEvent` is called only inside effects and event listeners**, never during render or from a child's props.
 - **No new `eslint-disable`.** The only one is the documented `react-hooks/exhaustive-deps` disable in `src/hooks/useAsync.ts`, where the caller's `deps` drive the effect.
 - **Refactors are proven against the old code.** Tests that pin behavior for a refactor must also pass on the pre-change code: save the diff as a patch, `git checkout --` the source files, run the new tests, `git apply` the patch, then check the re-applied files are byte-identical. A test for an intended fix must fail on the old code. For pure refactors, the rendered `innerHTML` is also compared byte-for-byte before and after in each UI state.
+- **No hard-coded colors.** Components and CSS use the tokens in `src/styles/tokens.css`; a new color is added there as a token first.
+- **44px minimum touch targets on phones** for buttons, inputs and sliders.
+- **Button names: label-in-name, plus the item.** A button's accessible name must contain its visible text and name the item it acts on (e.g. "Log rainfall for North bed", "Cancel moisture log for North bed").
+- **No emoji as icons.** Icons are inline SVG with `aria-hidden="true"`; the button's accessible name carries the meaning.
+- **Styling-only steps are proven with byte-identical HTML.** A change meant to touch only styling is checked by comparing the rendered HTML before and after; it must be byte-identical.
 - **Stage new files explicitly.** `git add -u` stages only files Git already tracks and skips new (untracked) ones, so `git add` new files, such as new test files, by name.
 
 ---
@@ -1092,11 +1105,11 @@ pytest -k "lockout"       # by keyword
 
 **Framework**: Vitest 4.1.9 with `jsdom`, `@testing-library/react`, and `@testing-library/user-event`. Config lives under the `test` key in `vite.config.ts` (`environment: 'jsdom'`, `setupFiles: ['src/test/setup.ts']`). `src/test/setup.ts` registers the `@testing-library/jest-dom` matchers and runs RTL `cleanup` after each test.
 
-**Total collected**: **282 tests** across 24 test files.
+**Total collected**: **304 tests** across 25 test files.
 
 | File | What's covered |
 |------|----------------|
-| `src/App.test.tsx` | Under `MemoryRouter` with the four pages stubbed and `api/auth` mocked: each route renders its page; an unknown path redirects to the dashboard; navigating from a page changes the rendered page; logged out (`getMe` rejects) shows the login screen at every path; logout then login lands on `/`, not the last page |
+| `src/App.test.tsx` | Under `MemoryRouter` with the four pages stubbed and `api/auth` mocked; the real `AppShell` and `LoginPage` render. Each route renders its page; an unknown path redirects to the dashboard; navigating from a page changes the rendered page; logged out (`getMe` rejects) shows the login screen at every path, including an unknown one; Sign out (in the real `AppShell`) then logging in again lands on `/`, not the last page |
 | `src/lib/geometry.test.ts` | `fitsWithinBounds`, `shapesOverlap` (rect/rect, circle/circle, rect/circle), `resizeCorner` |
 | `src/lib/dates.test.ts` | `todayISO` returns the local calendar date (late evening / just after midnight); `fmtRelative` boundaries (just now, minutes, hours, days, future → "just now", unparseable → `''`); `fmtMonthDay` / `fmtMonthDayYear` read `YYYY-MM-DD` as a local date |
 | `src/lib/moisture.test.ts` | `moistureLevel` on both sides of each threshold (0, 24/25, 49/50, 74/75, 100); `LEVEL_LABELS` |
@@ -1105,12 +1118,13 @@ pytest -k "lockout"       # by keyword
 | `src/lib/editBox.test.ts` | `parseEditBox`: decimals, negative x/y, `"1."`/`"1e2"`/padded values, `"-"` and `Infinity` invalid, width/height ≤ 0 or blank invalid, blank x/y invalid but `"0"` valid; `fieldsFromBox`; `editReducer`: select, setField, setShape, applyBox, applyBoxIfTarget (identity match), clear, null-state no-ops, no input mutation |
 | `src/hooks/useMoveGesture.test.tsx` | With a recording fake `interactjs`: attach per registered key, skip keys without a node, unset + re-attach only when the key list changes; latest callbacks used without re-attaching, even mid-gesture; `getStart` returning `null` makes the gesture a no-op; position from start + scale + accumulated delta, per key; `snap`; `onEnd` position/`movedPx`; no `end` listener without `onEnd` |
 | `src/hooks/useAsync.test.ts` | Loading → data; `ApiError` message vs generic `'Failed to load.'`; `refetch()` reloads and keeps previous data meanwhile; a slower earlier request (after a deps change or `refetch()`) doesn't overwrite a newer one; StrictMode double effect; no console error after unmount (React 19 ignores post-unmount `setState` silently, so the race tests are what actually exercise the cancel flag) |
+| `src/components/__tests__/AppShell.test.tsx` | One `<nav aria-label="Main">` with the four links and their routes; only the current link is marked current at each path; clicking a link navigates; Sign out calls the handler; the child route renders inside `<main>`; the shell is not shown on the login screen |
 | `src/components/__tests__/LoginPage.test.tsx` | Renders fields + button, `successMessage` with `role="status"`, calls `onLogin` on success, renders `ApiError` with `role="alert"` without calling `onLogin`; mocks `api/auth` `login()` |
 | `src/components/__tests__/RegisterPage.test.tsx` | Renders fields + button, client-side password-mismatch guard (no `register()` call), calls `onRegistered` with trimmed username, renders `ApiError` with `role="alert"`; mocks `api/auth` `register()` |
-| `src/components/__tests__/RainfallLogForm.test.tsx` | Form toggles open/closed; empty, negative, and future-time entries rejected inline with no API call; valid submit sends `{ rainfall_in, logged_at }` (local time → ISO), calls `onLogged` once, shows "Logged ✓"; `ApiError` message shown without `onLogged`; Save disabled ("Saving…") while pending; "When" defaults to the current time each time the form is opened |
+| `src/components/__tests__/RainfallLogForm.test.tsx` | Form toggles open/closed; empty, negative, and future-time entries rejected inline with no API call; valid submit sends `{ rainfall_in, logged_at }` (local time → ISO), calls `onLogged` once, shows "Logged"; `ApiError` message shown without `onLogged`; Save disabled ("Saving…") while pending; "When" defaults to the current time each time the form is opened; with two beds' forms open, each Cancel button is named for its bed and cancels only that form |
 | `src/components/__tests__/MoistureWidget.test.tsx` | Loading marker → latest reading with level label and relative age; "No readings yet" for `null`; saving sends the slider value and shows the new reading; `ApiError` and generic save errors shown with the form left open; a saved reading is not overwritten by a slower initial load; a failed load shows "Couldn't load moisture.", and saving afterwards still works and clears it |
-| `src/components/__tests__/GardenMapPage.test.tsx` | Characterization tests under `MemoryRouter`: load-failure banner; select/Cancel; bed Save payload (exactly the four numbers) and re-render; overlap error disables Save; container Save payload (trimmed name, shape, plant/date or nulls; "— none —" clears and disables the date); delete with confirm cancelled/accepted; Save failure (`ApiError` message, generic fallback) keeps the selection; add flow (clicked position, overlap disables Add, `createBed`/`createContainer` payloads); resize and drag-to-move via the fake interact.js, including blocking at a neighbor; blank X invalid; selection reloads saved values; a failed load shows only the error (no map, no add flow); a failed add keeps the map and form |
-| `src/components/__tests__/DashboardPage.test.tsx` | With `api/dashboard` and `api/moisture` mocked and `WeatherWidget` / `RainfallLogForm` stubbed: "Loading dashboard…" then recommendations and beds; initial failure shows the fixed alert with no beds; logged rainfall or moisture refetches; no loading screen while a refresh is pending; a failed refresh keeps the data and shows the `role="status"` note, which hides during a retry; a logged reading shows at once, then the server value; newer refresh responses win over older ones |
+| `src/components/__tests__/GardenMapPage.test.tsx` | Characterization tests under `MemoryRouter`: load-failure banner; select/Cancel; bed Save payload (exactly the four numbers) and re-render; overlap error disables Save; container Save payload (trimmed name, shape, plant/date or nulls; "— none —" clears and disables the date); delete with confirm cancelled/accepted; Save failure (`ApiError` message, generic fallback) keeps the selection; add flow (clicked position, overlap disables Add, `createBed`/`createContainer` payloads); resize and drag-to-move via the fake interact.js, including blocking at a neighbor; blank X invalid; selection reloads saved values; a failed load shows only the error (no map, no add flow); a failed add keeps the map and form; the click after a drag-move: swallowed right after a real drag (the shape stays selected), deselects with no drag, after more than 100 ms, or after a drag of 3 px or less |
+| `src/components/__tests__/DashboardPage.test.tsx` | With `api/dashboard` and `api/moisture` mocked and `WeatherWidget` / `RainfallLogForm` stubbed: "Loading dashboard…" then recommendations and beds; initial failure shows the fixed alert with no beds; logged rainfall or moisture refetches; no loading screen while a refresh is pending; a failed refresh keeps the data and shows the `role="status"` note, which hides during a retry; a logged reading shows at once, then the server value; newer refresh responses win over older ones; Today layout: the "Today" h1, section order (To do, weather, rainfall, Soil moisture), each recommendation's message, bed/plant, priority and kind tag, most urgent first, and the empty state |
 | `src/components/__tests__/SettingsPage.test.tsx` | Loading → zone/location from the load; save sends the trimmed edited values and shows "Settings saved."; a failed save keeps the typed values; after a failed load there is no form and `patchSettings` is never called |
 | `src/components/__tests__/GardenPage.test.tsx` | With `BedCard` and `WeatherWidget` stubbed: a card per loaded bed; a failed add keeps the page and form with the error; after a failed load only the error shows (no "+ Add Bed", no bed list) |
 | `src/components/__tests__/BedCard.flows.test.tsx` | Characterization tests: select/edit/Save payload incl. shape; "Would go outside the bed" / "Would overlap another plant" disable Save; drag-to-move drop persists rounded to 2 decimals, invalid drop shows "Can't drop there" with no API call; resize blocked at the bed edge and at a neighbor; Remove plant; add-plant payload from the clicked x/y; rename: Enter saves once with the trimmed name, a blur during the in-flight save is ignored, Escape reverts without saving, the guard clears after a successful and after a failed save |
@@ -1120,7 +1134,7 @@ pytest -k "lockout"       # by keyword
 
 ```bash
 cd frontend
-npm test                  # run all 282 tests once (vitest run)
+npm test                  # run all 304 tests once (vitest run)
 npm run test:watch        # re-run on change (vitest)
 ```
 
@@ -1195,7 +1209,7 @@ pytest          # all 675 tests; no .env required
 
 ```bash
 cd frontend
-npm test            # all 282 tests once
+npm test            # all 304 tests once
 npm run test:watch  # re-run on change
 npm run lint        # ESLint (0 errors)
 ```
@@ -1521,7 +1535,7 @@ python backup_db.py
 
 **Production serving of the frontend is not yet documented or tested.** The backend serves only the JSON API. Running the built frontend in production requires a reverse proxy (or equivalent) that serves `frontend/dist/` and forwards `/api/*` to uvicorn with the `/api` prefix stripped. No nginx/Caddy configuration is included, and how cookies, CSRF, `ALLOWED_ORIGINS`, and TLS behave in that setup has not been verified.
 
-**Partial frontend test coverage.** 282 Vitest tests pass across 24 files. Covered: the `geometry`, `resize`, `editBox`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync`, `useMoveGesture` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), `DashboardPage`, `SettingsPage`, `GardenPage` (with `BedCard` stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `WeatherWidget`, `FertilizerLogPanel`, and the `src/api/` layer. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand.
+**Partial frontend test coverage.** 304 Vitest tests pass across 25 files. Covered: the `geometry`, `resize`, `editBox`, `dates`, and `moisture` helpers in `src/lib/`, the `useAsync`, `useMoveGesture` and `useResizeGesture` hooks, `App.tsx` routing and auth gating (with the pages stubbed), `AppShell`, `DashboardPage`, `SettingsPage`, `GardenPage` (with `BedCard` stubbed), the `LoginPage`, `RegisterPage`, `RainfallLogForm`, and `MoistureWidget` components, and the `GardenMapPage` / `BedCard` flows plus their `bed/` and `map/` panels and forms. Not covered: `WeatherWidget`, `FertilizerLogPanel`, and the `src/api/` layer. The canvas tests drive interact.js through a fake, so real pointer handling (drag threshold, event deltas) is only checked by hand.
 
 **Frontend architecture debt.** The canvases' JSX lives in `bed/` and `map/`, and drag-to-move, corner resize and the edit box are shared (`useMoveGesture`, `useResizeGesture`, `editReducer`), but `GardenMapPage.tsx` (~570 lines) and `BedCard.tsx` (~510) still hold the rest of their state and handlers. Data fetching has no shared cache, so the bed list, plant catalog, and weather are re-fetched independently by each page that needs them. `WeatherWidget` still has its own local `fmtDate()` (noon-UTC parse, includes the weekday, so it differs from the `src/lib/dates.ts` formatters), `fmtTemp()`, and `OWM_ICON()` helpers.
 
@@ -1534,23 +1548,35 @@ python backup_db.py
 - Map drag-to-move doesn't round to 2 decimals (`BedCard` drags do).
 - A `BedCard` plant drag with an invalid staged edit box saves from the plant's saved position, while a map drag with an invalid box does nothing; the two canvases behave differently.
 - `MoistureCell` (dashboard) and `MoistureWidget` (garden page) are near-duplicate components.
-- Cosmetic inconsistencies: the map's error banner has no dismiss button; `window.confirm` vs `confirm`; the add-flow chooser's Cancel never disables.
+- Cosmetic inconsistencies: the map's error banner has no dismiss button (`BedCard`'s does); the map's container delete calls `window.confirm` while `BedCard`'s bed delete calls bare `confirm`; the add-flow chooser's Cancel has no `disabled` state.
 - `justDraggedRef`'s timeout isn't cleared on unmount.
 - `GardenPage`, `GardenMapPage` and `FertilizerLogPanel` still hand-roll their loading; moving them to `useAsync` would first need a `setData` on the hook. `FertilizerLogPanel`'s load error can't be retried.
 - No retry after a failed load anywhere (dashboard, settings, garden pages, moisture). Every load failure shows one fixed message.
 - `GardenPage`: one bed's placements failing to load fails the whole garden load (`Promise.all`).
-- The dashboard's refresh note uses the red `msg-error` class with `role="status"`, and the moisture load-error message uses `role="alert"` with inline styles; restyle both in the redesign.
+- The dashboard's refresh note uses the red `msg-error` class with `role="status"`.
+- The text "✕" is still the content of `BedCard`'s error-dismiss button and `FertilizerLogPanel`'s delete button; replace it with an inline SVG icon (`aria-hidden`) per the Conventions.
+- `FertilizerLogPanel`'s "Delete this log entry" button doesn't name the entry it acts on.
+- `backend/app/schemas/weather.py:23` describes `precip_mm` as "actual precipitation", but the value comes from the forecast. Comment only; fix before publishing.
+- `frontend/src/assets/` still holds the Vite template files `hero.png`, `react.svg` and `vite.svg`. Nothing in `src/` or `index.html` references them: unused template files, removable.
 - `MoistureCell` edge case: if the server's moisture is `null` both before and after logging, the logged value stays shown until a non-null reading arrives.
 - `SettingsForm` keeps an unneeded `data?.has_api_key` optional chain.
 - `GardenPage` hides `WeatherWidget` after a failed load; the dashboard doesn't.
 - Real-browser behavior is unverified for number inputs while typing `-`, and for blur on Escape/Enter during a bed rename.
-- No end-to-end tests (an optional Playwright suite would cover real pointer behavior).
+- No end-to-end tests. Unit tests fake interact.js, so real pointer behavior is covered only by manual checks, and a bug of this kind did ship once (a click after a mouse drag deselected the shape; now fixed and pinned by tests). A small Playwright smoke suite is planned.
 - Production serving on the Pi (a reverse proxy vs FastAPI serving the built frontend) is not decided or tested. The frontend calls `/api/*`, and opening `dist/` via `file://` doesn't work.
+- Recommendations are computed on each request, so they can't be marked done or snoozed. A real to-do feature would need backend persistence.
+- Rainfall is logged by hand only. Observed rainfall isn't pulled from the weather service (the forecast's rain amount and chance are used only to predict rain); fetching observed rainfall automatically, with the manual form as an override, isn't implemented.
+- The Today screen's "N things for the garden" counts every per-plant recommendation, so one need shared by several plants is counted several times.
+- Map: when a drag would overlap another shape, the shape just stops following the pointer, with no visual cue why.
+- The selected-shape outline has low contrast against the light fills, and plant labels can overflow small plants and get clipped.
+- The moisture "Cancel" button names have no test, and `LeafIcon` always uses the class name `app-title-icon` (it is used in the app header and on the login and register screens).
+- The nav label is "Map" while the page title is "Garden Map"; the canvases sit left-aligned inside their cards.
+- Dark theme only. The token layer would make a light theme possible.
+- `npm audit` reports 21 advisories (1 critical, 8 high, 12 moderate), all in dev dependencies (ESLint, Vite/Vitest and their transitive packages); `npm audit --omit=dev` reports 0.
 
 ### Potential future work
 
 - **Frontend refactor (remaining)** — regroup the widest presentational props (`MapCanvas`, `ContainerEditPanel`, `AddContainerForm`); move the remaining fetch-on-mount components onto `useAsync` (after adding a `setData`); extend Vitest coverage to the untested components and the API layer
-- **UI redesign**
 - **Document and test production serving of the frontend** — a reverse-proxy setup that serves `frontend/dist/` and forwards `/api/*` (prefix stripped) to uvicorn, with cookies, CSRF, `ALLOWED_ORIGINS`, and TLS verified end to end
 - **GitHub Actions CI** — run `pytest`, `npm test`, `npm run build`, and `npm run lint` on push/PR
 - Sensor hardware integration (BLE polling loop, background task)
