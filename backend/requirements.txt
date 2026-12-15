@@ -3,8 +3,8 @@
 # To update: pip install --upgrade <package> then pin new version here
 
 # Web framework
-fastapi==0.165.2
-uvicorn[standard]==0.55.0
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
 
 # Database
 sqlalchemy==2.1.10
